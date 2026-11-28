@@ -77,6 +77,7 @@ from app.features.ai.domain.failure_codes import (
     safe_ai_failure_code as _safe_ai_failure_code,
 )
 from app.features.ai.domain.ranking import build_recommendation_result
+from app.features.ai.domain.shopping_state import shopping_routing_gate
 from app.features.ai.infrastructure.llm_gateway import (
     AIProviderError,
     execution_token_budget,
@@ -555,8 +556,16 @@ async def _process_ai_execution(organization_id: UUID, execution_id: UUID) -> No
                     outcomes=router_outcomes,
                 )
                 return
-            shopping_outcome = not follow_up_query and await process_widget_shopping_execution(
-                organization_id, execution_id, question=routed_question
+            shopping_gate = shopping_routing_gate(intent_router_outcome)
+            # A contextual follow-up ("something cheaper") gets a rewritten knowledge
+            # query, but when the router classified it as a product turn the active
+            # shopping session must get the first chance; it declines non-shopping turns.
+            shopping_outcome = (
+                (not follow_up_query or shopping_gate == "allow")
+                and await process_widget_shopping_execution(
+                    organization_id, execution_id, question=routed_question,
+                    routing_gate=shopping_gate,
+                )
             )
             if shopping_outcome:
                 return
@@ -630,6 +639,11 @@ async def _process_ai_execution(organization_id: UUID, execution_id: UUID) -> No
                 include_knowledge=True,
                 **({"follow_up_query": follow_up_query} if follow_up_query else {}),
                 **({"interpretation": semantic_interpretation} if semantic_interpretation else {}),
+                **(
+                    {"extra_queries": [semantic_interpretation.retrieval_query]}
+                    if semantic_interpretation and semantic_interpretation.retrieval_query
+                    else {}
+                ),
             )
             if loaded is None:
                 return

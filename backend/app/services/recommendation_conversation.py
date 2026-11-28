@@ -16,12 +16,14 @@ from app.features.ai.application.conversation_response_evidence import (
     EvidenceItem,
     ResponseEvidence,
 )
+from app.features.ai.domain.catalog import mentioned_categories, normalize_category
 from app.features.ai.domain.ranking import build_recommendation_result
 from app.features.ai.domain.shopping_state import (
     MAX_REJECTIONS_BEFORE_HANDOFF_OFFER,
     MAX_UNSUPPORTED_TURNS_BEFORE_HANDOFF_OFFER,
     SHOPPING_CUES,
     ShoppingConversationState,
+    ShoppingRoutingGate,
     ShoppingTurnAnalysis,
     analyze_shopping_turn,
     apply_shopping_turn,
@@ -293,6 +295,21 @@ class WidgetShoppingOutcome:
     switch_to_human: bool = False
 
 
+# "start_or_refine" is also used for refinements, so it does not signal a new search.
+_NEW_SEARCH_ACTIONS = frozenset({"change_category"})
+
+
+def _names_different_category(question: str, session_category: str | None) -> bool:
+    """True when the shopper names a product type other than the active session's.
+
+    The shopping analyzer only knows the connected catalog's categories, so a product
+    type that the catalog lacks ("earbuds" in a snowboard store) can be misread as a
+    budget or preference refinement of the old search.
+    """
+    named = mentioned_categories(question)
+    return bool(named) and session_category not in named
+
+
 async def process_widget_shopping_turn(
     db: AsyncSession,
     organization_id: UUID,
@@ -302,6 +319,7 @@ async def process_widget_shopping_turn(
     state_expires_at: datetime | None,
     selected_references: list[ToolReference] | None = None,
     allowed_tools: list[str] | None = None,
+    routing_gate: ShoppingRoutingGate = "allow",
 ) -> WidgetShoppingOutcome:
     configured_tools = (
         allowed_tools
@@ -312,6 +330,10 @@ async def process_widget_shopping_turn(
     state, _expired = load_shopping_state(raw_state, state_expires_at)
     if not should_consider_shopping_turn(question, state):
         return WidgetShoppingOutcome(handled=False)
+    if routing_gate == "deny" or (routing_gate == "follow_up_only" and not state.active):
+        return WidgetShoppingOutcome(handled=False)
+    session_was_active = state.active
+    session_category = normalize_category(state.intent.category) if state.intent else None
     policy = (
         await db.scalar(
             select(RecommendationSettings).where(
@@ -465,6 +487,20 @@ async def process_widget_shopping_turn(
     recommendation, displayed = await invoke_recommend_products(
         db, organization_id, question, state
     )
+    new_search = (
+        not session_was_active
+        or analysis.action in _NEW_SEARCH_ACTIONS
+        or _names_different_category(question, session_category)
+    )
+    if recommendation.result.response_type == "no_match" and new_search and override is None:
+        # A new product question the connected catalog cannot answer may still be
+        # covered by the merchant's knowledge sources; let grounded retrieval answer
+        # instead of a dead-end "not found". Refinements of an existing result
+        # (budget, brand, alternatives) keep the catalog's own no-match explanation.
+        return WidgetShoppingOutcome(
+            handled=False,
+            tool_outcomes=[{"tool": "recommend_products", "status": "no_match_fallback", "result_count": 0}],
+        )
     state.clarification_state = (
         "recommendation" if recommendation.result.response_type == "clarification" else None
     )

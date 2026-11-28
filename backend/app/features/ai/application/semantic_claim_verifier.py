@@ -163,6 +163,7 @@ async def verify_candidate(
             indices = sorted(item.index for item in parsed.spans)
             if indices != list(range(1, len(spans) + 1)):
                 raise ValueError("span_index_mismatch")
+            _check_review_consistency(parsed, source_count=len(sources))
             review = parsed
             break
         except (ValidationError, ValueError, TypeError) as exc:
@@ -186,10 +187,14 @@ async def verify_candidate(
                         "in order. Every span requires integer index, verdict from "
                         "general/entailed/unsupported/contradicted/ambiguous/sensitive, "
                         "and a list of integer source indices (empty for general). "
+                        "An entailed span MUST list the excerpt indices that support it; a span "
+                        "with no store fact (greeting, apology, question, offer to help) is "
+                        "general with an empty source list. "
                         "Do not change your evidence standards or approve uncertain claims."
                     )},
                 ]
     if review is None:
+        logger.warning("semantic_review_rejected reason=invalid_review span_count=%d", len(spans))
         return SemanticVerification(False, "invalid_review", usage=usage)
     reviews = sorted(review.spans, key=lambda result: result.index)
 
@@ -217,6 +222,11 @@ async def verify_candidate(
             recovered += 1
         lexical = check_grounded_claims(checked_span, sources, require_citations=True)
         if not lexical.accepted:
+            # Numbers and units only: enough to diagnose notation gaps, no customer text.
+            logger.warning(
+                "semantic_review_rejected reason=%s unsupported_numbers=%s sources=%s",
+                lexical.reason, list(lexical.unsupported_numbers)[:6], list(result.sources),
+            )
             reason = (
                 "unsupported_numeric_claim"
                 if lexical.reason == "unsupported_numeric_claim" else "unsupported_claim"
@@ -224,6 +234,22 @@ async def verify_candidate(
             return SemanticVerification(False, reason, usage=usage)
         used.update(result.sources)
     return SemanticVerification(True, "verified", tuple(sorted(used)), usage, recovered)
+
+
+def _check_review_consistency(review: CandidateReview, *, source_count: int) -> None:
+    """Reject self-contradictory verdicts so they get the single corrective retry.
+
+    These are reviewer slips (for example an apology marked "entailed" with no
+    source), not evidence decisions. A retry still applies the same standard, and a
+    second inconsistent review fails closed as ``invalid_review``.
+    """
+    for item in review.spans:
+        if item.verdict == "general" and item.sources:
+            raise ValueError("general_span_with_sources")
+        if item.verdict == "entailed" and not item.sources:
+            raise ValueError("entailed_span_without_sources")
+        if any(not 1 <= index <= source_count for index in item.sources):
+            raise ValueError("source_index_out_of_range")
 
 
 def normalize_candidate(text: str) -> str:

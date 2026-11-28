@@ -11,6 +11,7 @@ from uuid import UUID
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.session import SessionLocal, set_tenant_context
+from app.features.ai.application.embedding_jobs import backfill_missing_document_embeddings
 from app.features.ai.application.knowledge_gap_reconciliation import reconcile_organization
 from app.services.catalog import enqueue_reconciliation
 from app.workers.application.contracts import ClaimedJob, JobHandler
@@ -20,6 +21,7 @@ from app.workers.handlers.automation import AutomationExecutionHandler
 from app.workers.handlers.catalog import CatalogSyncHandler, CatalogWebhookHandler
 from app.workers.handlers.commerce import CommerceActionHandler
 from app.workers.handlers.embedding_jobs import DocumentEmbeddingHandler
+from app.workers.handlers.ingestion import rechunk_outdated_documents
 from app.workers.handlers.ingestion_jobs import IngestionHandler
 from app.workers.handlers.maintenance import MaintenanceHandler
 from app.workers.handlers.notifications import NotificationHandler
@@ -30,6 +32,12 @@ logger = logging.getLogger(__name__)
 RECONCILIATION_INTERVAL = timedelta(hours=1)
 RECONCILIATION_FAILURE_RETRY = timedelta(minutes=1)
 DEAD_LETTER_REPORT_INTERVAL = timedelta(minutes=15)
+EMBEDDING_BACKFILL_INTERVAL = timedelta(minutes=5)
+EMBEDDING_BACKFILL_FAILURE_RETRY = timedelta(minutes=1)
+EMBEDDING_BACKFILL_BATCH = 50
+RECHUNK_INTERVAL = timedelta(minutes=10)
+RECHUNK_FAILURE_RETRY = timedelta(hours=1)
+RECHUNK_BATCH = 5
 
 
 def default_handlers() -> tuple[JobHandler, ...]:
@@ -69,6 +77,8 @@ class WorkerDispatcher:
         self.scheduler = FairScheduler()
         self._next_reconciliation_due: dict[UUID, float] = {}
         self._next_gap_review_due: dict[UUID, float] = {}
+        self._next_embedding_backfill_due: dict[UUID, float] = {}
+        self._next_rechunk_due: dict[UUID, float] = {}
         self._next_dead_letter_report: dict[UUID, float] = {}
         self._metrics: Counter[tuple[str, str]] = Counter()
 
@@ -80,6 +90,8 @@ class WorkerDispatcher:
                 return False
             await self._reconcile_if_due(organizations)
             await self._reconcile_gap_reviews_if_due(organizations)
+            await self._rechunk_outdated_if_due(organizations)
+            await self._backfill_embeddings_if_due(organizations)
             for organization_id in organizations:
                 await self._report_dead_letters_if_due(organization_id)
             claimed = await self._claim_fairly(organizations)
@@ -243,6 +255,67 @@ class WorkerDispatcher:
                 self._next_gap_review_due[organization_id] = now + 60
                 logger.exception("worker_knowledge_gap_reconciliation_failed", extra={
                     "organization_id": str(organization_id),
+                })
+
+    async def _rechunk_outdated_if_due(self, organizations: list[UUID]) -> None:
+        """Re-chunk documents produced by an older chunker, a few per tenant per pass."""
+        now = time.monotonic()
+        for organization_id in organizations:
+            if now < self._next_rechunk_due.get(organization_id, 0):
+                continue
+            try:
+                summary = await rechunk_outdated_documents(organization_id, limit=RECHUNK_BATCH)
+            except Exception:
+                self._next_rechunk_due[organization_id] = now + RECHUNK_FAILURE_RETRY.total_seconds()
+                logger.exception("worker_document_rechunk_failed", extra={
+                    "organization_id": str(organization_id),
+                })
+                continue
+            if summary.failed:
+                delay = RECHUNK_FAILURE_RETRY  # do not re-extract a failing document every pass
+            elif summary.remaining:
+                delay = timedelta(0)
+            else:
+                delay = RECHUNK_INTERVAL
+            self._next_rechunk_due[organization_id] = now + delay.total_seconds()
+            if summary.rechunked or summary.failed:
+                logger.info("worker_document_rechunk_completed", extra={
+                    "organization_id": str(organization_id),
+                    "rechunked": summary.rechunked,
+                    "failed": summary.failed,
+                })
+
+    async def _backfill_embeddings_if_due(self, organizations: list[UUID]) -> None:
+        """Queue embeddings for ready documents that were never embedded with the current model."""
+        now = time.monotonic()
+        for organization_id in organizations:
+            if now < self._next_embedding_backfill_due.get(organization_id, 0):
+                continue
+            try:
+                async with SessionLocal() as db:
+                    await set_tenant_context(db, organization_id)
+                    job_ids = await backfill_missing_document_embeddings(
+                        db,
+                        organization_id=organization_id,
+                        limit=EMBEDDING_BACKFILL_BATCH,
+                        retry_failed=False,
+                    )
+                    await db.commit()
+            except Exception:
+                self._next_embedding_backfill_due[organization_id] = (
+                    now + EMBEDDING_BACKFILL_FAILURE_RETRY.total_seconds()
+                )
+                logger.exception("worker_embedding_backfill_failed", extra={
+                    "organization_id": str(organization_id),
+                })
+                continue
+            self._next_embedding_backfill_due[organization_id] = now + (
+                0 if len(job_ids) == EMBEDDING_BACKFILL_BATCH else EMBEDDING_BACKFILL_INTERVAL.total_seconds()
+            )
+            if job_ids:
+                logger.info("worker_embedding_backfill_queued", extra={
+                    "organization_id": str(organization_id),
+                    "queued_count": len(job_ids),
                 })
 
     async def _report_dead_letters_if_due(self, organization_id: UUID) -> None:

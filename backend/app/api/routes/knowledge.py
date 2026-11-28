@@ -15,7 +15,10 @@ from app.core.config import settings
 from app.core.observability import current_correlation_id
 from app.db.session import get_db
 from app.features.ai.application.embedding_diagnostics import document_embedding_diagnostics
-from app.features.ai.application.embedding_jobs import enqueue_document_embeddings
+from app.features.ai.application.embedding_jobs import (
+    backfill_missing_document_embeddings,
+    enqueue_document_embeddings,
+)
 from app.features.ai.domain.content_hash import PENDING_CONTENT_REVISION
 from app.features.ai.infrastructure.embedding_gateway import is_embedding_provider_configured
 from app.models import (
@@ -65,37 +68,13 @@ async def backfill_document_embeddings(
     """Queue a bounded backfill for ready tenant documents using configured model version."""
     if not is_embedding_provider_configured() or not settings.ai_embedding_model:
         raise HTTPException(status_code=503, detail="Embedding provider is not configured")
-    existing = DocumentEmbeddingJob
-    documents = list(
-        await db.scalars(
-            select(KnowledgeDocument)
-            .outerjoin(
-                existing,
-                (existing.organization_id == KnowledgeDocument.organization_id)
-                & (existing.document_id == KnowledgeDocument.id)
-                & (existing.embedding_model == settings.ai_embedding_model)
-                & (existing.embedding_version == settings.ai_embedding_version),
-            )
-            .where(
-                KnowledgeDocument.organization_id == user.organization_id,
-                KnowledgeDocument.status == "ready",
-                KnowledgeDocument.deleted_at.is_(None),
-                (existing.id.is_(None)) | existing.status.in_(("failed", "cancelled")),
-            )
-            .order_by(KnowledgeDocument.created_at, KnowledgeDocument.id)
-            .limit(limit)
-        )
+    job_ids = await backfill_missing_document_embeddings(
+        db,
+        organization_id=user.organization_id,
+        limit=limit,
+        retry_failed=True,
+        correlation_id=current_correlation_id(),
     )
-    job_ids = []
-    for document in documents:
-        job_id = await enqueue_document_embeddings(
-            db,
-            organization_id=user.organization_id,
-            document_id=document.id,
-            correlation_id=current_correlation_id(),
-        )
-        if job_id:
-            job_ids.append(job_id)
     await db.commit()
     return DocumentEmbeddingBackfillOut(
         queued_count=len(job_ids),

@@ -260,7 +260,7 @@ def build_recommendation_result(
             )
         return RecommendationResult(
             response_type="no_match",
-            explanation=f"Sorry, I couldn’t find any {intent.category}s available right now. Would you like to explore something else?",
+            explanation=f"Sorry, I couldn’t find any available {intent.category} products right now. Would you like to explore something else?",
             applied_criteria=criteria,
             suggested_follow_ups=_recommendation_follow_ups(intent.category, 0),
             available_actions=["refine_search"],

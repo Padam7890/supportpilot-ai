@@ -1,3 +1,4 @@
+import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -69,4 +70,42 @@ async def test_composer_rejects_model_attempt_to_attach_verification() -> None:
     ):
         await compose_natural_answer(
             AgentInput(message="Can I get a refund?", channel="widget"), ResponseEvidence(),
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field,bad_value", [
+    ("expected_answer", "contextual for any other follow-up question"),
+    ("answer_resolution", "mostly answered"),
+])
+async def test_invalid_optional_metadata_is_dropped_not_the_whole_answer(field, bad_value) -> None:
+    # Live failure (2026-11-28): a correct grounded answer was discarded because the
+    # model copied prompt prose into expected_answer.
+    payload = {"text": "Returns are accepted within 14 days [source 1].", "expected_answer": None,
+               "answer_resolution": "answered", field: bad_value}
+    with patch(
+        "app.features.ai.application.conversation_response_composer.generate_completion",
+        new_callable=AsyncMock, return_value=(json.dumps(payload), {}, "test-model"),
+    ):
+        composed = await compose_natural_answer(
+            AgentInput(message="What is your return window?", channel="widget"), ResponseEvidence(),
+        )
+    assert composed.text == payload["text"]
+    assert getattr(composed, field) is None
+
+
+@pytest.mark.asyncio
+async def test_invalid_answer_text_still_fails_the_envelope() -> None:
+    from app.features.ai.infrastructure.llm_gateway import AIProviderError
+
+    with (
+        patch(
+            "app.features.ai.application.conversation_response_composer.generate_completion",
+            new_callable=AsyncMock,
+            return_value=('{"text":"","expected_answer":"contextual extra prose"}', {}, "test-model"),
+        ),
+        pytest.raises(AIProviderError, match="Invalid answer envelope"),
+    ):
+        await compose_natural_answer(
+            AgentInput(message="Hi", channel="widget"), ResponseEvidence(),
         )

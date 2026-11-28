@@ -17,6 +17,7 @@ from app.features.ai.application.follow_up import (
 from app.features.ai.application.retrieval_search import citations_remain_authorized
 from app.features.ai.application.widget_stream_context import STREAM_SOURCE_IDS_KEY
 from app.features.ai.domain.policies import widget_reply_is_superseded
+from app.features.ai.domain.shopping_state import ShoppingRoutingGate
 from app.features.ai.tools.recommendations import ToolReference
 from app.features.notifications.application.events import (
     TicketNotificationPayload,
@@ -151,6 +152,7 @@ async def process_widget_shopping_execution(
     execution_id: UUID,
     *,
     question: str,
+    routing_gate: ShoppingRoutingGate = "allow",
 ) -> bool:
     """Run the closed recommendation tools against compact conversation state.
 
@@ -232,6 +234,7 @@ async def process_widget_shopping_execution(
             conversation.shopping_state_expires_at,
             selected_references=selected_references,
             allowed_tools=allowed_tools,
+            routing_gate=routing_gate,
         )
         if not outcome.handled:
             await db.rollback()

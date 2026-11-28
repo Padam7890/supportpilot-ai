@@ -156,3 +156,55 @@ async def enqueue_document_embeddings(
     job.last_error_code = None
     await db.flush()
     return job.id
+
+
+async def backfill_missing_document_embeddings(
+    db: AsyncSession,
+    *,
+    organization_id: UUID,
+    limit: int,
+    retry_failed: bool,
+    correlation_id: str | None = None,
+) -> list[UUID]:
+    """Queue embeddings for ready documents that have no job for the configured model version.
+
+    ``retry_failed`` also requeues failed or cancelled jobs; automatic background
+    backfill leaves those to an explicit operator retry so a broken provider is not
+    called in a loop.
+    """
+    if not is_embedding_provider_configured() or not settings.ai_embedding_model:
+        return []
+    existing = DocumentEmbeddingJob
+    missing_job = existing.id.is_(None)
+    eligible = missing_job | existing.status.in_(("failed", "cancelled")) if retry_failed else missing_job
+    documents = list(
+        await db.scalars(
+            select(KnowledgeDocument)
+            .outerjoin(
+                existing,
+                (existing.organization_id == KnowledgeDocument.organization_id)
+                & (existing.document_id == KnowledgeDocument.id)
+                & (existing.embedding_model == settings.ai_embedding_model)
+                & (existing.embedding_version == settings.ai_embedding_version),
+            )
+            .where(
+                KnowledgeDocument.organization_id == organization_id,
+                KnowledgeDocument.status == "ready",
+                KnowledgeDocument.deleted_at.is_(None),
+                eligible,
+            )
+            .order_by(KnowledgeDocument.created_at, KnowledgeDocument.id)
+            .limit(limit)
+        )
+    )
+    job_ids: list[UUID] = []
+    for document in documents:
+        job_id = await enqueue_document_embeddings(
+            db,
+            organization_id=organization_id,
+            document_id=document.id,
+            correlation_id=correlation_id,
+        )
+        if job_id:
+            job_ids.append(job_id)
+    return job_ids

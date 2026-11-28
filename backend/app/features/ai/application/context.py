@@ -1,6 +1,7 @@
 """Tenant-scoped conversation and knowledge context assembly for AI runs."""
 
 import json
+from collections.abc import Sequence
 from uuid import UUID
 
 from sqlalchemy import select, tuple_
@@ -9,8 +10,17 @@ from app.db.session import SessionLocal, set_tenant_context
 from app.features.ai.application.conversation_understanding import understand_conversation_turn
 from app.features.ai.application.evidence_assessment import assess_knowledge_evidence
 from app.features.ai.application.follow_up import PENDING_KEY
+from app.features.ai.application.multi_query_retrieval import (
+    plan_retrieval_queries,
+    search_with_queries,
+    split_sub_questions,
+)
 from app.features.ai.application.policy_follow_up import FollowUpInterpretation
-from app.features.ai.application.retrieval_search import search_agent_knowledge
+from app.features.ai.application.retrieval_search import (
+    KnowledgeSearchResult,
+    embed_queries,
+    search_agent_knowledge,
+)
 from app.features.ai.application.topic_state_runtime import resolve_and_record_topic
 from app.features.ai.application.widget_stream_context import STREAM_SOURCE_IDS_KEY
 from app.models import (
@@ -32,6 +42,7 @@ async def load_execution_context(
     organization_id: UUID, execution_id: UUID, *, include_knowledge: bool | None = None,
     follow_up_query: str | None = None,
     interpretation: FollowUpInterpretation | None = None,
+    extra_queries: Sequence[str | None] = (),
 ) -> (
     tuple[
         AIExecution,
@@ -212,16 +223,29 @@ async def load_execution_context(
             include_knowledge is None and execution.kind == "widget_reply"
         ):
             return execution, question, conversation_context, [], [], [], integration_context
-        search_result = (
-            await search_agent_knowledge(
-                db,
-                organization_id=organization_id,
-                ai_agent_id=agent.id,
-                search_text=search_text,
+        search_result = None
+        if agent is not None:
+            # Extra queries: the router's topic query (often English for a non-English
+            # message) and one query per question when the message asks several.
+            # Sub-questions come from the customer's own message: topic resolution
+            # rewrites search_text into one query, which would hide the other questions.
+            queries = plan_retrieval_queries(
+                search_text, [*split_sub_questions(question), *extra_queries],
             )
-            if agent is not None
-            else None
-        )
+            agent_id = agent.id
+            query_vectors = await embed_queries(queries) if len(queries) > 1 else {}
+
+            async def search_one(query: str, limit: int) -> KnowledgeSearchResult:
+                return await search_agent_knowledge(
+                    db,
+                    organization_id=organization_id,
+                    ai_agent_id=agent_id,
+                    search_text=query,
+                    limit=limit,
+                    query_vector=query_vectors.get(query),
+                )
+
+            search_result = await search_with_queries(queries, search_one)
         if search_result is None:
             return execution, question, conversation_context, [], [], [
                 {"tool": "tenant_knowledge_search", "status": "denied", "result_count": 0},
@@ -269,6 +293,7 @@ async def load_execution_context(
                 "embedding_status": search_result.embedding_status,
                 "embedding_coverage": search_result.embedding_coverage,
                 "retrieval_outcome": search_result.retrieval_outcome,
+                "query_count": len(queries),
                 "evidence_signal": evidence.reason,
                 "evidence_overlap_terms": len(evidence.matched_terms),
             }

@@ -220,7 +220,7 @@ def test_known_category_without_verified_catalog_evidence_is_no_match_not_clarif
         "Do you have a mobile?", RecommendationIntent(category="mobile"), [item]
     )
     assert result.response_type == "no_match"
-    assert "phones available" in result.explanation
+    assert "available phone products" in result.explanation
 
 
 def test_recommendation_followups_are_specific_to_category_and_result_state():

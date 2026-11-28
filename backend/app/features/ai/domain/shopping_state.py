@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID
@@ -89,6 +90,47 @@ def shopping_state_is_expired(updated_at: datetime | None, *, now: datetime | No
 
 def should_consider_shopping_turn(message: str, state: ShoppingConversationState) -> bool:
     return state.active or bool(SHOPPING_CUES.search(message))
+
+
+ShoppingRoutingGate = Literal["allow", "deny", "follow_up_only"]
+_NON_REQUEST_ACTS = frozenset({"statement", "correction"})
+_SESSION_CONTINUABLE_INTENTS = frozenset({"clarification", "knowledge"})
+
+
+def shopping_routing_gate(router_outcome: Mapping[str, object] | None) -> ShoppingRoutingGate:
+    """Decide whether a turn may enter product recommendation, from the validated intent router.
+
+    Keyword cues alone cannot tell "phone number", "laptop sleeve price" or "my earbuds
+    broke" from a shopping request, so a successful semantic routing decision wins:
+
+    - ``deny``: the customer is stating, complaining or correcting, not shopping.
+    - ``allow``: the router classified a product intent.
+    - ``follow_up_only``: the router saw an ambiguous or knowledge-style turn; an
+      already active shopping session may continue it ("something cheaper" is often
+      classified as knowledge). Without shopping cues the session still declines it.
+      Conversational, order, refund, handoff and complaint turns ("what's your phone
+      number?") always leave the shopping session.
+
+    When the router did not produce a validated decision, keep the existing
+    keyword-gated behavior (``allow``) rather than silently disabling shopping.
+    """
+    if not router_outcome or router_outcome.get("mode") != "llm":
+        return "allow"
+    raw_intents = router_outcome.get("llm_intents")
+    intents = {
+        str(item.get("intent"))
+        for item in (raw_intents if isinstance(raw_intents, list) else [])
+        if isinstance(item, Mapping)
+    }
+    if not intents:
+        return "allow"
+    if router_outcome.get("customer_message_act") in _NON_REQUEST_ACTS:
+        return "deny"
+    if "product" in intents:
+        return "allow"
+    if intents <= _SESSION_CONTINUABLE_INTENTS:
+        return "follow_up_only"
+    return "deny"
 
 
 def _positions(text: str, count: int, *, comparison: bool = False) -> list[int]:

@@ -127,6 +127,22 @@ def normalize_category(value: str | None) -> str | None:
     return value.strip()
 
 
+def mentioned_categories(text: str) -> set[str]:
+    """Canonical categories named in ``text`` as whole words or phrases.
+
+    Whole-word matching avoids accidental hits inside other words, but a mention is
+    not a shopping request ("phone number", "laptop sleeve" both name a category), so
+    this must never route a turn on its own. It is only used to notice that an active
+    product search changed product type.
+    """
+    folded = " ".join(text.casefold().split())
+    return {
+        canonical
+        for canonical, aliases in CATEGORY_SYNONYMS.items()
+        if any(re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", folded) for alias in (canonical, *aliases))
+    }
+
+
 def category_aliases(value: str | None) -> tuple[str, ...]:
     canonical = normalize_category(value)
     return CATEGORY_SYNONYMS.get(canonical or "", (value,) if value else ())

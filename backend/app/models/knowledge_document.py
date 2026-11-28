@@ -9,6 +9,7 @@ from sqlalchemy import (
     Index,
     Integer,
     LargeBinary,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -48,6 +49,7 @@ class KnowledgeDocument(UUIDPrimaryKey, TimestampMixin, Base):
             name="ck_knowledge_documents_status",
         ),
         CheckConstraint("size_bytes > 0", name="ck_knowledge_documents_size"),
+        CheckConstraint("chunker_version >= 1", name="ck_knowledge_documents_chunker_version"),
         UniqueConstraint("organization_id", "id", name="uq_knowledge_documents_org_id"),
         ForeignKeyConstraint(
             ["organization_id", "uploaded_by_user_id"],
@@ -75,6 +77,11 @@ class KnowledgeDocument(UUIDPrimaryKey, TimestampMixin, Base):
     knowledge_base_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     content_revision: Mapped[str] = mapped_column(
         String(64), nullable=False, default=PENDING_CONTENT_REVISION
+    )
+    # Chunker that produced the current chunks; older versions are re-chunked in the
+    # background (document_rechunking.rechunk_outdated_documents).
+    chunker_version: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, default=1, server_default="1"
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

@@ -3,6 +3,7 @@
 import logging
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from app.features.ai.application.retrieval import (
     build_retrieval_terms,
     should_skip_semantic_retrieval,
 )
+from app.features.ai.domain.knowledge_limits import KNOWLEDGE_EXCERPT_MAX_CHARS
 from app.features.ai.infrastructure.embedding_gateway import (
     EmbeddingProviderError,
     embed_texts,
@@ -194,6 +196,23 @@ async def _embedding_readiness(
     return "available", ratio
 
 
+async def embed_queries(queries: Sequence[str]) -> dict[str, list[float]]:
+    """Embed several search queries in one provider call.
+
+    Returns an empty mapping when embeddings are unavailable or the batch call fails;
+    each search then embeds (and reports failures) on its own as before.
+    """
+    eligible = [query for query in dict.fromkeys(queries) if not should_skip_semantic_retrieval(query)]
+    if len(eligible) < 2 or not is_embedding_provider_configured():
+        return {}
+    try:
+        vectors = await embed_texts([query[:2000] for query in eligible])
+    except EmbeddingProviderError as exc:
+        logger.warning("knowledge_embedding_batch_failed", extra={"error_code": exc.code})
+        return {}
+    return {query: vector.values for query, vector in zip(eligible, vectors, strict=True)}
+
+
 async def search_agent_knowledge(
     db: AsyncSession,
     *,
@@ -201,8 +220,13 @@ async def search_agent_knowledge(
     ai_agent_id: UUID,
     search_text: str,
     limit: int = 6,
+    query_vector: Sequence[float] | None = None,
 ) -> KnowledgeSearchResult:
-    """RRF merge lexical and semantic candidates after tenant/bot source filtering."""
+    """RRF merge lexical and semantic candidates after tenant/bot source filtering.
+
+    ``query_vector`` lets a caller that searches several queries embed them in one
+    provider call (see ``embed_queries``); otherwise the query is embedded here.
+    """
     started = time.monotonic()
     assigned_bases = (
         select(AIAgentKnowledgeBase.knowledge_base_id)
@@ -345,8 +369,11 @@ async def search_agent_knowledge(
         and not should_skip_semantic_retrieval(search_text)
     ):
         try:
-            query_vector = (await embed_texts([search_text[:2000]]))[0].values
-            distance = DocumentEmbedding.embedding.op("<=>")(literal(query_vector, type_=Vector()))
+            vector = (
+                list(query_vector) if query_vector is not None
+                else (await embed_texts([search_text[:2000]]))[0].values
+            )
+            distance = DocumentEmbedding.embedding.op("<=>")(literal(vector, type_=Vector()))
             semantic_query = (
                 select(
                     DocumentChunk.document_id,
@@ -461,7 +488,7 @@ async def search_agent_knowledge(
     seen_excerpts: set[str] = set()
     for candidate in ranked:
         row = candidate["row"]
-        excerpt = " ".join(row.content.split())[:800]
+        excerpt = " ".join(row.content.split())[:KNOWLEDGE_EXCERPT_MAX_CHARS]
         normalized_excerpt = excerpt.casefold()
         if settings.ai_retrieval_dedupe and normalized_excerpt in seen_excerpts:
             continue

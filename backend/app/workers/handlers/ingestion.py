@@ -6,13 +6,16 @@ reclaimed after a lease expires if a worker process dies.
 
 import io
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from pypdf import PdfReader
 from sqlalchemy import and_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import SessionLocal, set_tenant_context
+from app.features.ai.application.document_chunking import CHUNKER_VERSION
 from app.features.ai.application.document_chunking import make_chunks as structure_aware_chunks
 from app.features.ai.application.embedding_jobs import enqueue_document_embeddings
 from app.features.ai.domain.content_hash import hash_chunk_text, hash_document_text
@@ -35,6 +38,13 @@ from app.workers.domain.retry_policy import retry_delay_seconds
 
 logger = logging.getLogger(__name__)
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
+
+@dataclass
+class RechunkSummary:
+    rechunked: int = 0
+    failed: int = 0
+    remaining: bool = False
 JOB_CANDIDATE_BATCH_SIZE = 100
 
 
@@ -51,6 +61,185 @@ def extract_text(name: str, content: bytes) -> str:
         return "\n\n".join(parts).strip()
     return content.decode("utf-8-sig").strip()
 
+
+
+async def replace_document_chunks(
+    db: AsyncSession,
+    *,
+    document: KnowledgeDocument,
+    chunk_rows: list[tuple[str, str | None, int | None]],
+    content_revision: str,
+    correlation_id: str | None,
+) -> None:
+    """Swap a locked document's chunks and queue embeddings, inside the caller's transaction.
+
+    Old embeddings are removed by the chunk foreign key cascade, so the embedding job's
+    coverage check requeues the new chunks even when the text revision is unchanged.
+    """
+    organization_id, document_id = document.organization_id, document.id
+    await db.execute(
+        DocumentChunk.__table__.delete().where(
+            DocumentChunk.organization_id == organization_id,
+            DocumentChunk.document_id == document_id,
+        )
+    )
+    db.add_all(
+        DocumentChunk(
+            organization_id=organization_id,
+            document_id=document_id,
+            chunk_index=index,
+            content=content,
+            content_hash=hash_chunk_text(content),
+            section_label=section,
+            page_number=page,
+        )
+        for index, (content, section, page) in enumerate(chunk_rows)
+    )
+    document.content_revision = content_revision
+    document.chunker_version = CHUNKER_VERSION
+    await db.flush()
+    await enqueue_document_embeddings(
+        db,
+        organization_id=organization_id,
+        document_id=document_id,
+        correlation_id=correlation_id,
+        expected_content_revision=content_revision,
+    )
+
+
+async def rechunk_outdated_documents(organization_id: UUID, *, limit: int) -> RechunkSummary:
+    """Re-chunk ready documents produced by an older chunker, keeping them online.
+
+    Unlike a reprocess request, the document stays ``ready`` throughout: chunks are
+    replaced in one transaction under the same lock order as ingestion, and a failure
+    leaves the old chunks and status untouched. Documents with an active ingestion job
+    are skipped; that job will chunk them with the current version anyway.
+    """
+    summary = RechunkSummary()
+    async with SessionLocal() as db:
+        await set_tenant_context(db, organization_id)
+        active_job = select(DocumentIngestionJob.id).where(
+            DocumentIngestionJob.organization_id == KnowledgeDocument.organization_id,
+            DocumentIngestionJob.document_id == KnowledgeDocument.id,
+            DocumentIngestionJob.status.in_(("queued", "running")),
+        )
+        # Without a stored source there is nothing to re-chunk; selecting such rows
+        # would put them first on every pass and starve real documents.
+        has_source = select(KnowledgeDocumentSource.document_id).where(
+            KnowledgeDocumentSource.organization_id == KnowledgeDocument.organization_id,
+            KnowledgeDocumentSource.document_id == KnowledgeDocument.id,
+        )
+        candidate_ids = list(await db.scalars(
+            select(KnowledgeDocument.id)
+            .where(
+                KnowledgeDocument.organization_id == organization_id,
+                KnowledgeDocument.status == "ready",
+                KnowledgeDocument.deleted_at.is_(None),
+                KnowledgeDocument.chunker_version < CHUNKER_VERSION,
+                ~active_job.exists(),
+                has_source.exists(),
+            )
+            .order_by(KnowledgeDocument.created_at, KnowledgeDocument.id)
+            .limit(limit)
+        ))
+        await db.rollback()
+
+    for document_id in candidate_ids:
+        try:
+            if await _rechunk_document(organization_id, document_id):
+                summary.rechunked += 1
+        except Exception:  # one bad document must not block the others
+            summary.failed += 1
+            logger.exception(
+                "document_rechunk_failed",
+                extra={"organization_id": str(organization_id), "document_id": str(document_id)},
+            )
+    summary.remaining = len(candidate_ids) == limit
+    return summary
+
+
+async def _rechunk_document(organization_id: UUID, document_id: UUID) -> bool:
+    async with SessionLocal() as db:
+        await set_tenant_context(db, organization_id)
+        source = await db.scalar(
+            select(KnowledgeDocumentSource).where(
+                KnowledgeDocumentSource.organization_id == organization_id,
+                KnowledgeDocumentSource.document_id == document_id,
+            )
+        )
+        name = await db.scalar(
+            select(KnowledgeDocument.name).where(
+                KnowledgeDocument.organization_id == organization_id,
+                KnowledgeDocument.id == document_id,
+            )
+        )
+        if source is None or name is None:
+            return False
+        content = bytes(source.content)
+        await db.rollback()
+
+    extracted = extract_text(name, content)
+    chunk_rows = structure_aware_chunks(extracted)
+    if not chunk_rows:
+        # Nothing searchable with any chunker version: record the version so the
+        # document is not re-extracted on every pass, and keep its existing chunks.
+        await _mark_chunker_current(organization_id, document_id)
+        return False
+
+    async with SessionLocal() as db:
+        await set_tenant_context(db, organization_id)
+        document = await db.scalar(
+            select(KnowledgeDocument)
+            .where(
+                KnowledgeDocument.organization_id == organization_id,
+                KnowledgeDocument.id == document_id,
+                KnowledgeDocument.deleted_at.is_(None),
+                KnowledgeDocument.status == "ready",
+                KnowledgeDocument.chunker_version < CHUNKER_VERSION,
+            )
+            .with_for_update()
+        )
+        if document is None:
+            await db.rollback()
+            return False
+        await replace_document_chunks(
+            db,
+            document=document,
+            chunk_rows=chunk_rows,
+            content_revision=hash_document_text(extracted),
+            correlation_id=None,
+        )
+        await db.commit()
+    logger.info(
+        "document_rechunked",
+        extra={
+            "organization_id": str(organization_id),
+            "document_id": str(document_id),
+            "chunk_count": len(chunk_rows),
+            "chunker_version": CHUNKER_VERSION,
+        },
+    )
+    return True
+
+
+async def _mark_chunker_current(organization_id: UUID, document_id: UUID) -> None:
+    async with SessionLocal() as db:
+        await set_tenant_context(db, organization_id)
+        document = await db.scalar(
+            select(KnowledgeDocument)
+            .where(
+                KnowledgeDocument.organization_id == organization_id,
+                KnowledgeDocument.id == document_id,
+            )
+            .with_for_update()
+        )
+        if document is not None:
+            document.chunker_version = CHUNKER_VERSION
+        await db.commit()
+    logger.warning(
+        "document_rechunk_no_searchable_text",
+        extra={"organization_id": str(organization_id), "document_id": str(document_id)},
+    )
 
 
 async def claim_one(organization_id: UUID) -> tuple[UUID, UUID] | None:
@@ -258,32 +447,12 @@ async def process_job(organization_id: UUID, job_id: UUID, document_id: UUID) ->
                 else:
                     await db.rollback()
                 return
-            await db.execute(
-                DocumentChunk.__table__.delete().where(
-                    DocumentChunk.organization_id == organization_id,
-                    DocumentChunk.document_id == document_id,
-                )
-            )
-            db.add_all(
-                DocumentChunk(
-                    organization_id=organization_id,
-                    document_id=document_id,
-                    chunk_index=index,
-                    content=content,
-                    content_hash=hash_chunk_text(content),
-                    section_label=section,
-                    page_number=page,
-                )
-                for index, (content, section, page) in enumerate(chunk_rows)
-            )
-            document.content_revision = content_revision
-            await db.flush()
-            await enqueue_document_embeddings(
+            await replace_document_chunks(
                 db,
-                organization_id=organization_id,
-                document_id=document_id,
+                document=document,
+                chunk_rows=chunk_rows,
+                content_revision=content_revision,
                 correlation_id=correlation_id,
-                expected_content_revision=content_revision,
             )
             document.status = "ready"
             job.status = "succeeded"
