@@ -5,23 +5,14 @@ Passing this filter is not permission to publish model tokens; downstream
 source authorization and claim validation remain mandatory.
 """
 
-from app.features.ai.application.conversational_intents import widget_conversational_reply
 from app.features.ai.application.retrieval import is_contextual_follow_up
 
 
 def can_stream_transcript(transcript: list[dict[str, str]]) -> bool:
     """Exclude prior staff replies and assistant turns that may contain order facts."""
-    previous_social_reply = None
-    for turn in transcript:
-        sender, content = turn.get("sender"), turn.get("content", "")
-        if sender == "customer":
-            social = widget_conversational_reply(content)
-            previous_social_reply = social[0] if social else None
-        elif sender != "assistant" or previous_social_reply != content:
-            return False
-        else:
-            previous_social_reply = None
-    return True
+    # Model-generated assistant text is never treated as safe merely because
+    # the preceding customer turn looked like a hard-coded social phrase.
+    return not transcript
 
 
 def stream_conversation_context(

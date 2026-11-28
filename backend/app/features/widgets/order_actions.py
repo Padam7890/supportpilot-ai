@@ -66,7 +66,7 @@ async def start_widget_order_verification(
         conversation_id=str(conversation_id),
     )
     try:
-        widget, conversation, _ticket = await require_visitor_conversation(
+        widget, conversation, ticket = await require_visitor_conversation(
             request, conversation_id, authorization, db
         )
     except HTTPException as exc:
@@ -78,6 +78,8 @@ async def start_widget_order_verification(
             reason="visitor_authorization_or_origin_rejected",
         )
         raise
+    if ticket.source == "shopify_widget_test":
+        raise HTTPException(status_code=409, detail="Order verification is unavailable in test chats")
     if not widget.ai_enabled:
         _log_order_verification(
             logging.INFO,
@@ -275,6 +277,8 @@ async def confirm_widget_order_verification(
     widget, conversation, ticket = await require_visitor_conversation(
         request, conversation_id, authorization, db
     )
+    if ticket.source == "shopify_widget_test":
+        raise HTTPException(status_code=409, detail="Order verification is unavailable in test chats")
     now = datetime.now(UTC)
     verification = await db.scalar(
         select(WidgetOrderVerification)

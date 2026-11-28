@@ -62,8 +62,6 @@ export function WidgetPreview({ draftSettings }: { draftSettings?: WidgetPreview
           <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
             <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"><p className="text-sm font-semibold text-slate-800">{welcomeMessage}</p><p className="mt-1 text-xs leading-5 text-slate-600">I’m here to help with products, orders, and any questions you have.</p></div>
             <div className="flex flex-wrap gap-2"><span className="rounded-full border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700">Track an order</span><span className="rounded-full border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700">Product questions</span></div>
-            <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-blue-700 px-3.5 py-2.5 text-sm text-white">Can you help me find something?</div>
-            <div className="max-w-[88%] rounded-2xl rounded-bl-md border border-slate-200 bg-white px-3.5 py-2.5 text-sm leading-5 text-slate-700 shadow-sm">Of course! Tell me what you’re looking for and I’ll help you find the right option.</div>
             <div className="rounded-xl border border-indigo-100 bg-indigo-50/80 p-3 text-xs leading-5 text-indigo-950">
               <p className="font-semibold">AI routing preview</p>
               {config.isPending || agents.isPending ? <p role="status" className="mt-1 text-indigo-800">Loading widget settings…</p> : config.isError || agents.isError ? <p role="alert" className="mt-1 text-rose-800">Bot routing could not be loaded. Check the widget settings panel.</p> : widgetEnabled === false ? <p className="mt-1 text-indigo-800">The widget is disabled, so AI replies are inactive.</p> : aiEnabled ? <>
@@ -71,7 +69,7 @@ export function WidgetPreview({ draftSettings }: { draftSettings?: WidgetPreview
                 {botNames.length > 0 ? <p className="mt-2 font-medium">Available bots: {botNames.join(", ")}</p> : <p className="mt-2 text-amber-800">No active bot is selected for widget replies.</p>}
               </> : <p className="mt-1 text-indigo-800">AI replies are disabled in the current widget settings.</p>}
             </div>
-            <p className="px-1 text-[10px] text-slate-400">Preview only · no message is sent</p>
+            <p className="px-1 text-[10px] text-slate-400">Visual preview only · use Open test chat to send a real test message</p>
           </div>
           <div className="flex items-center gap-2 border-t border-slate-200 bg-white p-3"><div className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-xs text-slate-400">Ask us anything…</div><span className="grid size-10 place-items-center rounded-xl bg-blue-700 text-white"><Send size={16}/></span></div>
           <div className="flex justify-between bg-white px-4 pb-3 text-[10px] text-slate-400"><span>Powered by SupportPilot AI</span><span>Replies may be reviewed</span></div>

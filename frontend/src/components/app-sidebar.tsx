@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   Building2,
   ChevronDown,
@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -77,8 +78,20 @@ export function AppSidebar({
   const groups = getDashboardNavigation(user.role);
   const savedGroups = useSyncExternalStore(subscribeToGroupStorage, readGroupStorage, () => null);
   const [groupOverride, setGroupOverride] = useState<string[]>();
+  const [locationHash, setLocationHash] = useState("");
   const closedGroups = groupOverride ?? parseClosedGroups(savedGroups);
   const isCollapsed = collapsed && !mobile;
+
+  useEffect(() => {
+    const syncHash = () => setLocationHash(window.location.hash);
+    syncHash();
+    window.addEventListener("hashchange", syncHash);
+    window.addEventListener("popstate", syncHash);
+    return () => {
+      window.removeEventListener("hashchange", syncHash);
+      window.removeEventListener("popstate", syncHash);
+    };
+  }, [pathname]);
 
   function toggleGroup(label: string) {
     const next = closedGroups.includes(label)
@@ -110,10 +123,12 @@ export function AppSidebar({
             {!isCollapsed && <ChevronsUpDown size={14} className="shrink-0 text-muted-foreground"/>}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-60">
-            <DropdownMenuLabel className="font-normal">
-              <span className="block text-xs text-muted-foreground">Current workspace</span>
-              <span className="mt-1 block truncate font-semibold text-foreground">{user.organization?.name ?? "Workspace"}</span>
-            </DropdownMenuLabel>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel className="font-normal">
+                <span className="block text-xs text-muted-foreground">Current workspace</span>
+                <span className="mt-1 block truncate font-semibold text-foreground">{user.organization?.name ?? "Workspace"}</span>
+              </DropdownMenuLabel>
+            </DropdownMenuGroup>
             <DropdownMenuSeparator/>
             <DropdownMenuItem onClick={onSwitchWorkspace}>Switch workspace</DropdownMenuItem>
             <p className="px-2 py-1 text-[11px] leading-4 text-muted-foreground">You’ll sign in again and choose a workspace.</p>
@@ -128,17 +143,17 @@ export function AppSidebar({
       </div>}
 
       <TooltipProvider delay={150}>
-        <nav aria-label="Main navigation" className={`min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-2 pb-3 ${isCollapsed ? "space-y-2 pt-2" : "space-y-4 pt-1"}`}>
+        <nav aria-label="Main navigation" className={`min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-2 pb-8 ${isCollapsed ? "space-y-2 pt-2" : "space-y-4 pt-1"}`}>
           {groups.map((group) => {
-            const activeGroup = group.links.some((link) => isDashboardNavigationLinkActive(pathname, link));
+            const activeGroup = group.links.some((link) => isDashboardNavigationLinkActive(pathname, link, locationHash));
             const groupClosed = closedGroups.includes(group.label) && !activeGroup;
             return <section key={group.label} aria-label={group.label} className="space-y-0.5">
               {!isCollapsed && <button type="button" aria-expanded={!groupClosed} onClick={() => toggleGroup(group.label)} className="flex min-h-7 w-full items-center gap-2 rounded px-2 text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground hover:bg-muted/70">
                 <span className="flex-1">{group.label}</span>{groupClosed ? <ChevronRight size={13}/> : <ChevronDown size={13}/>}
               </button>}
               {!groupClosed && group.links.map((link) => {
-                const active = isDashboardNavigationLinkActive(pathname, link)
-                  && !group.links.some((child) => child.parentHref === link.href && isDashboardNavigationLinkActive(pathname, child));
+                const active = isDashboardNavigationLinkActive(pathname, link, locationHash)
+                  && !group.links.some((child) => child.parentHref === link.href && isDashboardNavigationLinkActive(pathname, child, locationHash));
                 const route = link.href.split("#", 1)[0];
                 const linkNode = <Link key={link.href} href={link.href} onClick={onNavigate} title={isCollapsed ? link.label : undefined} aria-label={isCollapsed ? link.label : undefined} aria-current={active ? "page" : undefined} className={`relative flex min-h-9 items-center gap-2.5 rounded-md px-2 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40 ${isCollapsed ? "justify-center px-0" : link.parentHref ? "ml-4 min-h-8 border-l border-border pl-3 text-xs" : ""} ${active ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>
                   {active && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-primary" aria-hidden="true"/>}
@@ -162,7 +177,9 @@ export function AppSidebar({
             {!isCollapsed && <ChevronsUpDown size={13} className="shrink-0 text-muted-foreground"/>}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" side="top" className="w-64">
-            <DropdownMenuLabel className="font-normal"><span className="block truncate font-semibold text-foreground">{user.full_name}</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{user.email}</span></DropdownMenuLabel>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel className="font-normal"><span className="block truncate font-semibold text-foreground">{user.full_name}</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{user.email}</span></DropdownMenuLabel>
+            </DropdownMenuGroup>
             <DropdownMenuSeparator/>
             <DropdownMenuItem onClick={onSwitchWorkspace}>Switch workspace</DropdownMenuItem>
           </DropdownMenuContent>

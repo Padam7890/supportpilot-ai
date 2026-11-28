@@ -650,16 +650,9 @@ async def _process_ai_execution(organization_id: UUID, execution_id: UUID) -> No
         elif intent_router_outcome:
             outcomes = [intent_router_outcome, *outcomes]
         if requires_store_evidence and not context and not integration_context and not policy_date:
-            missing = plan_missing_evidence_reply(
-                execution_kind=execution.kind,
-                question=execution.question if execution.kind == "widget_reply" else question,
-                clarification=generic_clarification,
-                intent_router_outcome=intent_router_outcome,
-                delivery_status=delivery_status if execution.kind == "widget_reply" else "sent",
-            )
             if execution.kind == "widget_reply" and execution.source_message_id is not None:
-                # Record the confirmed early no-evidence path before returning.
-                # Failure of this analytics write must not block the reply.
+                # Record missing knowledge even when the guarded composer is
+                # allowed to produce a general-only conversational answer.
                 try:
                     from app.features.ai.application.knowledge_gap_repository import (
                         persist_knowledge_gap,
@@ -681,14 +674,18 @@ async def _process_ai_execution(organization_id: UUID, execution_id: UUID) -> No
                             await gap_db.commit()
                 except Exception:
                     logger.exception("knowledge_gap_early_persistence_failed", extra={"execution_id": str(execution_id)})
-            if execution.kind == "widget_reply":
+            if execution.kind == "widget_reply" and policy_follow_up is not None:
+                missing = plan_missing_evidence_reply(
+                    execution_kind=execution.kind,
+                    question=execution.question,
+                    clarification=generic_clarification,
+                    intent_router_outcome=intent_router_outcome,
+                    delivery_status=delivery_status,
+                )
                 await finish_widget_reply(
                     organization_id,
                     execution_id,
-                    draft=(
-                        "I couldn’t confirm that from the store’s policy. The store team can review your request."
-                        if policy_follow_up else missing.draft
-                    ),
+                    draft="I couldn’t confirm that from the store’s policy. The store team can review your request.",
                     reply_status=missing.reply_status,
                     safe_summary=missing.safe_summary,
                     citations=[],
@@ -697,8 +694,9 @@ async def _process_ai_execution(organization_id: UUID, execution_id: UUID) -> No
                     model_name=None,
                 )
                 return
-            await finish_no_knowledge_execution(organization_id, execution_id, question=question)
-            return
+            if execution.kind != "widget_reply":
+                await finish_no_knowledge_execution(organization_id, execution_id, question=question)
+                return
         if policy_follow_up and policy_date:
             failure_stage = "provider_generation"
             policy_answer = await answer_delivery_date(policy_follow_up, context, citations, now)

@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.observability import current_correlation_id
-from app.features.ai.application.conversational_intents import widget_conversational_reply
 from app.features.ai.application.follow_up import PENDING_KEY, assess_widget_follow_up
 from app.features.ai.application.retrieval import build_keyword_tsquery, build_retrieval_terms
 from app.features.ai.domain.shopping_state import SHOPPING_CUES
@@ -167,12 +166,6 @@ def widget_is_cancellation_request(message: str) -> bool:
 def widget_purchase_reply(message: str) -> str | None:
     """Direct purchase requests to the merchant's own product page and checkout."""
     return PURCHASE_HELP_REPLY if PURCHASE_INTENT.search(message.strip()) else None
-
-
-def widget_greeting_reply(message: str) -> str | None:
-    """Compatibility wrapper around the shared social-intent router."""
-    routed = widget_conversational_reply(message)
-    return routed[0] if routed else None
 
 
 def widget_clarification_reply(message: str, transcript: list[dict[str, str]]) -> str | None:

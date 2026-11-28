@@ -46,6 +46,56 @@ IDEMPOTENCY_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 MAX_HISTORY = 100
 
 router = APIRouter(prefix="/widget", tags=["Public storefront chat"])
+
+
+@router.post(
+    "/conversations/{conversation_id}/test-cancellation",
+    response_model=WidgetOrderVerificationOut,
+)
+async def simulate_widget_test_cancellation(
+    conversation_id: UUID,
+    payload: WidgetCancellationRequest,
+    request: Request,
+    authorization: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> WidgetOrderVerificationOut:
+    """Exercise cancellation authorization against an ephemeral synthetic order."""
+    _widget, conversation, ticket = await require_visitor_conversation(
+        request, conversation_id, authorization, db
+    )
+    if ticket.source != "shopify_widget_test":
+        raise HTTPException(status_code=404, detail="Test cancellation simulation not found")
+
+    policy = authorize_order_action(
+        "cancel",
+        verified=True,
+        verification_tenant_matches=True,
+        verification_conversation_matches=True,
+    )
+    if policy.decision != "request_human_review":
+        raise HTTPException(status_code=403, detail="Cancellation approval policy did not allow this test")
+    test_order_number = f"TEST-{conversation.id.hex[:8].upper()}"
+    try:
+        check_cancellation_eligibility({
+            "name": test_order_number,
+            "cancelledAt": None,
+            "closed": False,
+            "returnStatus": None,
+        })
+    except ShopifyOrderActionError as exc:
+        raise HTTPException(status_code=409, detail="Synthetic test order is not eligible") from exc
+
+    return WidgetOrderVerificationOut(
+        message=(
+            f"TEST: Cancellation for synthetic order {test_order_number} passed the verification and "
+            "eligibility gates and would wait for a teammate’s approval. No Shopify API call, customer "
+            "notification, CommerceAction, or order change was made."
+        ),
+        verified=True,
+        order_number=test_order_number,
+    )
+
+
 @router.post(
     "/conversations/{conversation_id}/cancellation-request",
     response_model=WidgetOrderVerificationOut,
@@ -64,6 +114,8 @@ async def request_widget_order_cancellation(
     widget, conversation, ticket = await require_visitor_conversation(
         request, conversation_id, authorization, db
     )
+    if ticket.source == "shopify_widget_test":
+        raise HTTPException(status_code=409, detail="Order cancellation is unavailable in test chats")
     now = datetime.now(UTC)
     verification = await db.scalar(
         select(WidgetOrderVerification)

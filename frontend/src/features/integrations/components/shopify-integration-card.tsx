@@ -366,7 +366,7 @@ export function ShopifyIntegrationCard() {
             {catalogJobs.data?.items.length === 0 && <p className="text-xs text-slate-500">No catalog sync jobs have run yet.</p>}
             {catalogJobs.data?.items.map((job) => <div key={job.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-xs">
               <span className="font-medium capitalize text-slate-800">{job.mode} · {job.status}</span>
-              <span className="text-slate-600">{job.records_seen} records · {job.attempt_count}/{job.max_attempts} attempts</span>
+              <span className="text-slate-600">{job.records_seen} records · Sync attempts: {job.attempt_count} of {job.max_attempts} allowed</span>
               <time className="w-full text-slate-500" dateTime={job.created_at}>{new Date(job.created_at).toLocaleString()}</time>
               {job.last_error_code && <code className="w-full text-red-700">{job.last_error_code}</code>}
               {job.status === "failed" && job.correlation_id && <p className="w-full text-slate-500">Support reference: <SupportTraceLink correlationId={job.correlation_id} /></p>}
@@ -410,7 +410,7 @@ export function ShopifyIntegrationCard() {
               {connectionDeliveries.isError && <p role="alert" className="text-xs text-red-700">Delivery history could not be loaded.</p>}
               {connectionDeliveries.data?.items.length === 0 && <p className="text-xs text-slate-500">No outbound deliveries recorded.</p>}
               {connectionDeliveries.data?.items.map((delivery) => <div key={delivery.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-xs">
-                <span className="font-medium capitalize text-slate-800">{delivery.status}</span><span className="text-slate-600">{delivery.attempt_count}/{delivery.max_attempts} attempts</span>
+                <span className="font-medium capitalize text-slate-800">Delivery status: {delivery.status}</span><span className="text-slate-600">Delivery attempts: {delivery.attempt_count} of {delivery.max_attempts} allowed</span>
                 {delivery.manual_retry_count > 0 && <span className="text-slate-500">{delivery.manual_retry_count}/3 manual retries</span>}
                 <time className="w-full text-slate-500" dateTime={delivery.created_at}>{new Date(delivery.created_at).toLocaleString()}</time>
                 {delivery.last_error_code && <code className="w-full text-red-700">{delivery.last_error_code}</code>}

@@ -8,11 +8,6 @@ from typing import Literal
 
 from app.features.ai.application.catalog_discovery import is_catalog_discovery_request
 from app.features.ai.application.conversation_understanding import understand_conversation_turn
-from app.features.ai.application.conversational_intents import (
-    classify_conversational_intent,
-    playground_conversational_reply,
-    widget_conversational_reply,
-)
 from app.features.ai.application.follow_up import resolve_order_support
 from app.features.ai.application.policy_follow_up import FollowUpInterpretation
 from app.features.ai.application.retrieval import is_contextual_follow_up
@@ -97,18 +92,6 @@ def plan_playground_turn(
         return CustomerTurnPlan(route="inventory", intent="catalog_list", tool_name="catalog_discovery")
     if understanding.needs_clarification:
         return CustomerTurnPlan(route="clarification", draft="Could you clarify which product, order, or policy you mean?", intent="clarification")
-    conversational = playground_conversational_reply(question)
-    if conversational is not None:
-        draft, intent = conversational
-        return CustomerTurnPlan(
-            route="direct",
-            draft=draft,
-            safe_summary=(
-                f"A deterministic {intent} response was returned without document retrieval or a model call."
-            ),
-            intent=intent,
-            tool_name="playground_conversation_intent",
-        )
     return None
 
 
@@ -126,17 +109,6 @@ def plan_widget_turn(
         return CustomerTurnPlan(route="inventory", intent="catalog_list", tool_name="catalog_discovery")
     if understanding.needs_clarification:
         return CustomerTurnPlan(route="clarification", draft="Could you tell me which product, order, or policy you're referring to?", intent="clarification", tool_name="widget_context_clarification")
-    conversational = widget_conversational_reply(message)
-    if conversational is not None:
-        draft, intent = conversational
-        return CustomerTurnPlan(
-            route="direct",
-            draft=draft,
-            safe_summary="A conversational reply was prepared without using private customer or order data.",
-            intent=intent,
-            tool_name="widget_conversation_intent",
-        )
-
     purchase = widget_ai.widget_purchase_reply(message)
     if purchase is not None:
         return CustomerTurnPlan(
@@ -199,9 +171,6 @@ def playground_missing_knowledge_reply(question: str) -> str:
             "I’m not sure which topic you mean yet. Could you repeat your question with a few more details "
             "so I can search this bot’s assigned sources?"
         )
-    conversational = classify_conversational_intent(question)
-    if conversational is not None:
-        return conversational.playground_reply
     return (
         "I couldn't find relevant information in this AI bot's assigned knowledge sources, "
         "so I can't answer accurately yet. Add or assign a source that covers this question."

@@ -53,7 +53,7 @@ export function TypographyScalePicker() {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid items-stretch gap-3 md:grid-cols-2 xl:grid-cols-3">
         {OPTIONS.map((option) => {
           const selected = scale === option.id;
           return (
@@ -63,28 +63,19 @@ export function TypographyScalePicker() {
               aria-pressed={selected}
               onClick={() => setTypographyScale(option.id)}
               className={cn(
-                "rounded-xl border p-4 text-left transition",
+                "w-full min-w-0 flex-col items-stretch justify-start gap-0 whitespace-normal rounded-xl border p-4 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2",
                 selected
                   ? "border-blue-600 bg-blue-50/80 ring-2 ring-blue-600/20"
                   : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50",
               )}
             >
-              <p className="card-title text-[var(--text-primary)]">{option.label}</p>
-              <p className="helper-text mt-1 text-[var(--text-muted)]">{option.description}</p>
-              <dl className="meta-text mt-3 space-y-0.5 text-[var(--text-secondary)]">
-                <div className="flex justify-between gap-2">
-                  <dt>Menu</dt>
-                  <dd className="font-medium tabular-nums">{option.preview.menu}</dd>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <dt>Body</dt>
-                  <dd className="font-medium tabular-nums">{option.preview.body}</dd>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <dt>Title</dt>
-                  <dd className="font-medium tabular-nums">{option.preview.title}</dd>
-                </div>
-              </dl>
+              <span className="card-title block break-words text-[var(--text-primary)]">{option.label}</span>
+              <span className="helper-text mt-1 block whitespace-normal break-words text-[var(--text-muted)]">{option.description}</span>
+              <span className="meta-text mt-3 block w-full space-y-0.5 border-t border-slate-200 pt-2 text-[var(--text-secondary)]">
+                <span className="flex justify-between gap-2"><span>Menu</span><span className="shrink-0 font-medium tabular-nums">{option.preview.menu}</span></span>
+                <span className="flex justify-between gap-2"><span>Body</span><span className="shrink-0 font-medium tabular-nums">{option.preview.body}</span></span>
+                <span className="flex justify-between gap-2"><span>Title</span><span className="shrink-0 font-medium tabular-nums">{option.preview.title}</span></span>
+              </span>
             </Button>
           );
         })}

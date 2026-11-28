@@ -4,7 +4,7 @@ const backendUrl = (process.env.BACKEND_API_URL ?? "http://localhost:8000").repl
 const corsHeaders = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, OPTIONS",
-  "access-control-allow-headers": "Authorization, Content-Type, Idempotency-Key",
+  "access-control-allow-headers": "Authorization, Content-Type, Idempotency-Key, X-Widget-Test-Token",
   "access-control-max-age": "600",
   "cache-control": "no-store",
 };
@@ -29,9 +29,27 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
     return NextResponse.json({ detail: "Widget request is too large" }, { status: 413, headers: corsHeaders });
   }
   const headers = new Headers({ accept: "application/json" });
-  for (const name of ["content-type", "authorization", "idempotency-key", "origin"]) {
+  const testToken = request.headers.get("x-widget-test-token");
+  for (const name of ["content-type", "authorization", "idempotency-key", "origin", "x-widget-test-token"]) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
+  }
+  // Same-origin GET fetches may omit Origin. Bind test traffic to the dashboard
+  // host seen by this proxy; the backend still verifies it against the signed token.
+  if (testToken && !headers.has("origin")) {
+    const host = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim()
+      || request.headers.get("host")?.trim();
+    const forwardedProtocol = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+    const protocol = forwardedProtocol === "http" || forwardedProtocol === "https"
+      ? forwardedProtocol
+      : new URL(request.url).protocol.slice(0, -1);
+    if (host) {
+      try {
+        headers.set("origin", new URL(`${protocol}://${host}`).origin);
+      } catch {
+        return NextResponse.json({ detail: "Widget test origin is invalid" }, { status: 403, headers: corsHeaders });
+      }
+    }
   }
   try {
     const requestBody = request.method === "POST" ? await request.text() : undefined;

@@ -3,6 +3,7 @@ import type { components } from "@/lib/api/generated";
 
 export type WidgetConfig = components["schemas"]["WidgetConfigOut"];
 export type WidgetRoutingPreview = components["schemas"]["WidgetRoutingPreviewOut"];
+export type WidgetTestSession = { public_id: string; test_session_id: string; test_token: string; expires_at: string };
 export const widgetConfigKey = ["storefront-widget-config"] as const;
 
 export const getWidgetConfig = () => api<WidgetConfig | null>("/integrations/widget");
@@ -21,3 +22,5 @@ export const previewWidgetRouting = (input: { message: string; ai_agent_ids: str
     method: "POST",
     body: JSON.stringify(input),
   });
+export const createWidgetTestSession = () =>
+  api<WidgetTestSession>("/integrations/widget/test-session", { method: "POST", body: JSON.stringify({}) });

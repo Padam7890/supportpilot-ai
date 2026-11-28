@@ -5,15 +5,17 @@
 import logging
 import re
 import secrets
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_roles
 from app.db.session import get_db
+from app.core.security import create_widget_test_token
 from app.features.ai.application.defaults import get_default_agent
 from app.models import (
     AIAgent,
@@ -21,6 +23,7 @@ from app.models import (
     Message,
     SupportWidget,
     SupportWidgetAIAgent,
+    Ticket,
     User,
 )
 from app.schemas.widget import (
@@ -38,7 +41,43 @@ IDEMPOTENCY_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 MAX_HISTORY = 100
 
 management_router = APIRouter(prefix="/integrations/widget", tags=["Storefront chat widget"])
-from app.features.widgets.shared import normalized_origins, widget_out
+from app.features.widgets.shared import normalize_origin, normalized_origins, widget_out
+
+WIDGET_TEST_SESSION_TTL = timedelta(minutes=30)
+
+
+@management_router.post("/test-session")
+async def create_test_session(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles("owner", "admin")),
+) -> dict[str, object]:
+    """Create ephemeral test authorization without changing storefront settings."""
+    try:
+        origin = normalize_origin(request.headers.get("origin") or "")
+    except ValueError:
+        raise HTTPException(status_code=403, detail="A valid dashboard origin is required") from None
+    widget = await db.scalar(
+        select(SupportWidget)
+        .where(SupportWidget.organization_id == user.organization_id)
+        .order_by(SupportWidget.created_at.asc())
+        .limit(1)
+    )
+    if widget is None:
+        raise HTTPException(status_code=404, detail="Create a storefront widget before opening a test chat")
+    if not widget.enabled:
+        raise HTTPException(status_code=409, detail="Enable the widget before opening a test chat")
+    session_id = str(uuid4())
+    expires_at = datetime.now(UTC) + WIDGET_TEST_SESSION_TTL
+    return {
+        "public_id": widget.public_id,
+        "test_session_id": session_id,
+        "test_token": create_widget_test_token(
+            organization_id=str(user.organization_id), widget_public_id=widget.public_id,
+            test_session_id=session_id, origin=origin, expires_at=expires_at,
+        ),
+        "expires_at": expires_at,
+    }
 
 
 @management_router.get("", response_model=WidgetConfigOut | None)
@@ -248,10 +287,16 @@ async def _widget_out(db: AsyncSession, widget: SupportWidget) -> WidgetConfigOu
             (Conversation.organization_id == Message.organization_id)
             & (Conversation.id == Message.conversation_id),
         )
+        .join(
+            Ticket,
+            (Ticket.organization_id == Conversation.organization_id)
+            & (Ticket.id == Conversation.ticket_id),
+        )
         .where(
             Message.organization_id == widget.organization_id,
             Message.sender_type == "customer",
             Conversation.channel == "shopify_widget",
+            Ticket.source == "shopify_widget",
         )
     )
     return widget_out(widget, ordered_ids, last_customer_message_at)

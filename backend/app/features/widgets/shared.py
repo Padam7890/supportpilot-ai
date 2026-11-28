@@ -18,7 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import limit_auth_attempts
 from app.core.config import settings
-from app.core.security import create_widget_visitor_token, decode_widget_visitor_token
+from app.core.security import (
+    create_widget_visitor_token,
+    decode_widget_test_token,
+    decode_widget_visitor_token,
+)
 from app.db.session import set_tenant_context
 from app.features.ai.application.follow_up import PENDING_KEY, pending_from_assistant
 from app.models import (
@@ -155,14 +159,27 @@ async def require_allowed_widget_origin(
     except ValueError:
         raise HTTPException(status_code=403, detail="Storefront origin is not allowed") from None
 
+    test_claims = None
+    test_token = request.headers.get("x-widget-test-token")
+    if test_token:
+        try:
+            test_claims = decode_widget_test_token(test_token)
+        except jwt.InvalidTokenError:
+            raise HTTPException(status_code=401, detail="Widget test session is invalid or expired") from None
+        if test_claims.get("wid") != public_id or test_claims.get("ori") != origin:
+            raise HTTPException(status_code=403, detail="Widget test session is not valid for this origin")
+
     widget = await db.scalar(
         select(SupportWidget).where(
             SupportWidget.public_id == public_id,
             SupportWidget.enabled.is_(True),
         )
     )
-    if widget is None or origin not in set(widget.allowed_origins or []):
+    if widget is None or (test_claims is None and origin not in set(widget.allowed_origins or [])):
         raise HTTPException(status_code=403, detail="Storefront origin is not allowed")
+    if test_claims is not None and test_claims.get("org") != str(widget.organization_id):
+        raise HTTPException(status_code=403, detail="Widget test session is not valid for this workspace")
+    request.state.widget_test_claims = test_claims
 
     await set_tenant_context(db, widget.organization_id)
     organization = await db.scalar(
@@ -206,7 +223,11 @@ def key_hash(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def make_start_response(submission: WidgetSubmission, widget: SupportWidget) -> WidgetStartOut:
+def make_start_response(
+    submission: WidgetSubmission,
+    widget: SupportWidget,
+    test_claims: dict | None = None,
+) -> WidgetStartOut:
     if submission.ticket_id is None or submission.conversation_id is None:
         raise HTTPException(status_code=503, detail="The conversation is still being created")
     if submission.visitor_token_expires_at <= datetime.now(UTC):
@@ -218,6 +239,8 @@ def make_start_response(submission: WidgetSubmission, widget: SupportWidget) -> 
         widget_public_id=widget.public_id,
         conversation_id=str(submission.conversation_id),
         expires_at=submission.visitor_token_expires_at,
+        test_session_id=test_claims.get("sid") if test_claims else None,
+        test_origin=test_claims.get("ori") if test_claims else None,
     )
     return WidgetStartOut(
         ticket_id=submission.ticket_id,
@@ -270,11 +293,20 @@ async def require_visitor_conversation(
         select(Ticket).where(
             Ticket.id == conversation.ticket_id,
             Ticket.organization_id == organization_id,
-            Ticket.source == "shopify_widget",
+            Ticket.source.in_(["shopify_widget", "shopify_widget_test"]),
         )
     )
     if ticket is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    test_claims = getattr(request.state, "widget_test_claims", None)
+    if (ticket.source == "shopify_widget_test") != (test_claims is not None):
+        raise HTTPException(
+            status_code=403, detail="Visitor session cannot access this conversation"
+        )
+    if test_claims is not None and claims.get("sid") != test_claims.get("sid"):
+        raise HTTPException(
+            status_code=403, detail="Visitor session cannot access this conversation"
+        )
     if rate_limit:
         await rate_limit_widget(request, public_id)
     return widget, conversation, ticket

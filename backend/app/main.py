@@ -34,6 +34,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Pytest uses a placeholder DATABASE_URL unless integration tests override it.
     if settings.app_env != "test":
         try:
+            # Check if the database is reachable and if the schema is current.
             await check_database()
         except DatabaseSchemaOutOfDate as exc:
             applied = sorted(exc.applied_heads) if exc.applied_heads else ["unavailable"]
@@ -150,6 +151,7 @@ def problem_response(
     )
 
 
+#problemetic file order this should be somewhere in error handling file 
 def error_code(status_code: int) -> str:
     return {
         400: "bad_request",

@@ -8,7 +8,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from app.features.ai.application.conversational_intents import classify_conversational_intent
 from app.features.ai.application.order_reference import (
     order_reference_recovered,
 )
@@ -214,8 +213,6 @@ def resolve_order_support(
         if state.order_action == "cancel":
             prompt = widget_ai.ORDER_ACTION_REPLY
         return FollowUp("order_verification_resumed", draft=prompt, pending=pending)
-    if state.active_intent == "order" and (social := classify_conversational_intent(message)):
-        return FollowUp("order_context_retained", draft=social.widget_reply, pending=state)
     if not state.order_number_unavailable:
         if state.expected_answer_type == "otp" and interpretation is not None and interpretation.relation == "unclear":
             return FollowUp("order_verification_interrupted", draft=VERIFY_CODE_HELP, pending=state)
@@ -279,7 +276,7 @@ def resolve_order_support(
         and interpretation.confirmation != "retract"
     ):
         state = state.model_copy(update={"order_action": "cancel"})
-    if classify_conversational_intent(message) is None and (
+    if (
         widget_ai.widget_request_needs_order_verification(message)
         or widget_ai.CLARIFICATION_REQUEST.fullmatch(message)
     ):
@@ -373,7 +370,6 @@ def resolve_follow_up(
                 and interpretation.item_text.casefold() in answer.casefold()
                 and ITEM_IDENTIFIER.fullmatch(interpretation.item_text)
                 and not re.search(r"\b\d{5,}\b", interpretation.item_text)
-                and classify_conversational_intent(interpretation.item_text) is None
             )
         ):
             updated = state.model_copy(

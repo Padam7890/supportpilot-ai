@@ -119,6 +119,16 @@ export function CustomerContextPanel({ item, role }: { item: InboxItem; role: st
 function titleCase(value: string) { return value.charAt(0).toUpperCase() + value.slice(1); }
 function activityLabel(type: string, details: TicketActivity["details"]) {
   if (type === "created") return "Ticket created";
+  if (type === "automation_test_simulated") {
+    const result = details.result;
+    const actions = Array.isArray(result)
+      ? result.flatMap((item) => typeof item === "object" && item !== null && "action" in item
+        && typeof item.action === "string" && item.action !== "test_sandbox" && item.action !== "branch_selection"
+        ? [item.action.replaceAll("_", " ")]
+        : [])
+      : [];
+    return `TEST workflow simulation${actions.length ? ` · ${[...new Set(actions)].join(", ")}` : " · conditions evaluated"}`;
+  }
   if (type === "automation_retry_requested") return `Automation retry queued · attempt ${String(details.attempt_count ?? "")}`;
   const keys = Object.keys(details).map((key) => key.replaceAll("_", " "));
   return keys.length ? `Updated ${keys.join(", ")}` : "Ticket updated";

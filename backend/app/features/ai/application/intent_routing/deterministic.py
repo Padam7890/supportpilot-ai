@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 
-from app.features.ai.application.conversational_intents import classify_conversational_intent
 from app.features.ai.application.intent_routing.schemas import DeterministicRouteAssessment, Intent
 from app.features.ai.application.retrieval import is_contextual_follow_up
 from app.services import widget_ai
@@ -21,16 +20,6 @@ def assess_deterministic_route(
     requires_tools = False
     requires_knowledge = False
     risk_level = "low"
-
-    conversational = classify_conversational_intent(message)
-    if conversational is not None:
-        mapped = Intent.GREETING if conversational.name in {
-            "greeting",
-            "thanks",
-            "goodbye",
-            "casual",
-        } else Intent.GENERAL
-        hits.append((mapped, 0.94, f"conversational_{conversational.name}"))
 
     if widget_ai.HUMAN_REQUEST.search(normalized):
         hits.append((Intent.HANDOFF, 0.96, "human_handoff_phrase"))

@@ -268,6 +268,8 @@ async function requestBackend(
   headers.set("x-correlation-id", correlationId);
   const idempotencyKey = request.headers.get("idempotency-key");
   if (idempotencyKey) headers.set("idempotency-key", idempotencyKey);
+  const origin = request.headers.get("origin");
+  if (origin) headers.set("origin", origin);
   if (accessToken) headers.set("authorization", `Bearer ${accessToken}`);
   return fetch(upstreamUrl, {
     method,

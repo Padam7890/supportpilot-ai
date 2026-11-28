@@ -82,7 +82,7 @@ class CustomerRoutingResolution:
         ):
             decision = self.llm.intents[0]
             return not (
-                decision.intent == Intent.GENERAL
+                decision.intent in {Intent.GENERAL, Intent.GREETING}
                 and decision.confidence >= settings.ai_intent_router_high_confidence
                 and not decision.requires_knowledge
                 and not decision.requires_tools
@@ -108,6 +108,15 @@ class CustomerRoutingResolution:
             "llm_failure_code": self.failure_code,
             "multi_intent": self.multi_intent,
             "should_clarify": self.clarify,
+            "llm_intents": [
+                {
+                    "intent": item.intent.value,
+                    "confidence": item.confidence,
+                    "requires_knowledge": item.requires_knowledge,
+                    "requires_tools": item.requires_tools,
+                }
+                for item in self.llm.intents
+            ] if self.llm else [],
             "metrics": self.metrics.to_log_fields(),
             "understanding": self.understanding,
         }
@@ -179,7 +188,7 @@ async def resolve_customer_routing(
         metrics.llm_router_invocation_count = 1
         decision, usage, router_model, failure = await invoke_llm_intent_router(
             message, transcript, assessment,
-            **({"max_attempts": 1, "channel": channel} if for_generation else {}),
+            **({"channel": channel} if for_generation else {}),
             **({"follow_up_topic": follow_up_topic} if interpret_follow_up else {}),
             require_follow_up=(
                 interpret_follow_up

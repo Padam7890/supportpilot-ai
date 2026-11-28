@@ -41,7 +41,7 @@ export function FirstResponseSlaSettings() {
           <div className="mt-5 grid gap-3 sm:grid-cols-2">
             {PRIORITIES.map(({ key, label }) => <label key={key} className="block space-y-1.5 text-sm font-medium text-slate-700">{label} priority <span className="font-normal text-slate-400">(minutes)</span><Input type="number" min={5} max={10080} step={5} value={policy[key]} onChange={(event) => setDraft({ ...policy, [key]: Number(event.target.value) })} className="min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20"/></label>)}
           </div>
-          <p className="mt-3 text-xs text-slate-500">The clock uses elapsed time, including nights and weekends. Business-hour calendars are not configured.</p>
+          <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-900">Targets use elapsed clock time, including nights and weekends. Business-hour schedules are not supported in Settings yet, so after-hours time is included in these deadlines.</p>
           <div className="mt-4 flex items-center gap-3"><Button type="button" disabled={save.isPending || query.isPending || PRIORITIES.some(({ key }) => !Number.isInteger(policy[key]) || policy[key] < 5 || policy[key] > 10080)} onClick={() => save.mutate(policy)}>{save.isPending ? "Saving…" : "Save targets"}</Button>{save.isSuccess && <span role="status" className="text-sm text-emerald-700">Targets saved.</span>}</div>
           {save.isError && <p role="alert" className="mt-3 text-sm text-red-700">{save.error instanceof ApiError ? save.error.message : "Response targets could not be saved."}</p>}
         </>

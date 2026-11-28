@@ -6,10 +6,6 @@ from uuid import uuid4
 import pytest
 
 from app.core.config import settings
-from app.features.ai.application.conversational_intents import (
-    classify_conversational_intent,
-    playground_conversational_reply,
-)
 from app.features.ai.application.retrieval import build_retrieval_terms
 from app.features.ai.application.retrieval_search import reciprocal_rank_fusion
 from app.features.ai.domain.failure_codes import is_retryable_ai_failure
@@ -127,48 +123,6 @@ def test_rag_query_drops_filler_words_and_bounds_search_terms():
 )
 def test_multilingual_retrieval_expands_support_terms(question, expected):
     assert expected.issubset(set(build_retrieval_terms(question)))
-
-
-@pytest.mark.parametrize(
-    ("message", "intent_name"),
-    [
-        ("hey whats up", "casual"),
-        ("Hey, what's up bro?", "casual"),
-        ("how are you doing today", "casual"),
-        ("good morning", "greeting"),
-        ("thanks bro", "thanks"),
-        ("namaste", "greeting"),
-        ("नमस्कार", "greeting"),
-        ("धन्यवाद", "thanks"),
-        ("pachi bhetaula", "goodbye"),
-    ],
-)
-def test_shared_conversational_router_handles_social_variations(message, intent_name):
-    result = classify_conversational_intent(message)
-
-    assert result is not None
-    assert result.name == intent_name
-
-
-@pytest.mark.parametrize(
-    "message",
-    [
-        "Hi, what is your refund policy?",
-        "hey whats up, where is my order?",
-        "Good morning, can I return this item?",
-        "Thanks bro, can you check my shipment?",
-        "Namaste, what are your delivery charges?",
-    ],
-)
-def test_shared_conversational_router_keeps_mixed_support_questions_on_support_path(message):
-    assert classify_conversational_intent(message) is None
-
-
-def test_playground_social_reply_uses_expected_natural_response():
-    assert playground_conversational_reply("hey whats up") == (
-        "Hey! I'm doing well, thanks. How can I help you today?",
-        "casual",
-    )
 
 
 def test_retrieval_method_hybrid_when_keyword_and_semantic_candidates_merge():

@@ -8,9 +8,13 @@ RUN apk add --no-cache libc6-compat
 
 COPY package*.json ./
 
-RUN npm ci
+# postinstall copies CSS from node_modules, but the script is not in the image
+# until the source tree is copied. Install first, then run it explicitly.
+RUN npm ci --ignore-scripts
 
 COPY . .
+
+RUN node scripts/vendor-shadcn-css.mjs
 
 RUN mkdir -p .next && chown -R node:node /app
 

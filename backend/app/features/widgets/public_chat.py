@@ -174,23 +174,24 @@ async def public_widget_config(
     await rate_limit_widget(request, public_id)
     widget, organization = await require_allowed_widget_origin(request, public_id, db)
     now = datetime.now(UTC)
-    await db.execute(
-        update(SupportWidget)
-        .where(
-            SupportWidget.id == widget.id,
-            SupportWidget.organization_id == widget.organization_id,
-            or_(
-                SupportWidget.last_widget_load_at.is_(None),
-                SupportWidget.last_widget_load_at < now - timedelta(minutes=5),
-            ),
+    if getattr(request.state, "widget_test_claims", None) is None:
+        await db.execute(
+            update(SupportWidget)
+            .where(
+                SupportWidget.id == widget.id,
+                SupportWidget.organization_id == widget.organization_id,
+                or_(
+                    SupportWidget.last_widget_load_at.is_(None),
+                    SupportWidget.last_widget_load_at < now - timedelta(minutes=5),
+                ),
+            )
+            .values(last_widget_load_at=now)
+            .execution_options(synchronize_session=False)
         )
-        .values(last_widget_load_at=now)
-        .execution_options(synchronize_session=False)
-    )
     return PublicWidgetConfigOut(
         streaming_enabled=settings.widget_ai_streaming_enabled and widget.ai_reply_mode == "auto_reply",
         store_name=organization.name,
-        collect_contact=widget.collect_contact,
+        collect_contact=widget.collect_contact and getattr(request.state, "widget_test_claims", None) is None,
         ai_enabled=widget.ai_enabled,
         assistant_name=widget.assistant_name,
         welcome_message=widget.welcome_message,
@@ -213,12 +214,16 @@ async def start_widget_conversation(
         raise HTTPException(status_code=422, detail="Message could not be accepted")
     await rate_limit_widget(request, public_id)
     widget, _organization = await require_allowed_widget_origin(request, public_id, db)
-    if not widget.collect_contact and (payload.visitor_name or payload.visitor_email):
+    test_claims = getattr(request.state, "widget_test_claims", None)
+    is_test = test_claims is not None
+    if is_test and (payload.visitor_name or payload.visitor_email or payload.contact_consent):
+        raise HTTPException(status_code=422, detail="Test chats do not accept contact details")
+    if not is_test and not widget.collect_contact and (payload.visitor_name or payload.visitor_email):
         raise HTTPException(status_code=422, detail="This widget does not collect contact details")
     fingerprint = request_hash(payload)
     hashed_key = key_hash(idempotency_key)
     now = datetime.now(UTC)
-    expires_at = now + VISITOR_SESSION_TTL
+    expires_at = now + (timedelta(minutes=30) if is_test else VISITOR_SESSION_TTL)
 
     inserted = await db.scalar(
         pg_insert(WidgetSubmission)
@@ -250,7 +255,7 @@ async def start_widget_conversation(
             raise HTTPException(
                 status_code=409, detail="This idempotency key was used for a different message"
             )
-        return make_start_response(existing, widget)
+        return make_start_response(existing, widget, test_claims)
 
     submission = await db.get(WidgetSubmission, inserted)
     if submission is None:
@@ -267,11 +272,17 @@ async def start_widget_conversation(
         else None
     )
     customer = Customer(
-        organization_id=widget.organization_id, name=customer_name or "Anonymous visitor", email=customer_email
+        organization_id=widget.organization_id,
+        name=(
+            f"TEST visitor #{test_claims['sid'][:8]}"
+            if is_test
+            else customer_name or "Anonymous visitor"
+        ),
+        email=customer_email,
     )
     db.add(customer)
     await db.flush()
-    if customer_name is None:
+    if customer_name is None and not is_test:
         # Stable, distinct label without collecting personal information.
         customer.name = f"Visitor #{customer.id.hex[:8].upper()}"
 
@@ -280,11 +291,15 @@ async def start_widget_conversation(
     ticket = Ticket(
         organization_id=widget.organization_id,
         customer_id=customer.id,
-        subject=subject or "Storefront support request",
+        subject=(
+            f"[TEST] {subject or 'Storefront support request'}"
+            if is_test
+            else subject or "Storefront support request"
+        ),
         description=payload.content,
         priority="normal",
         status="open",
-        source="shopify_widget",
+        source="shopify_widget_test" if is_test else "shopify_widget",
     )
     db.add(ticket)
     await db.flush()
@@ -330,16 +345,19 @@ async def start_widget_conversation(
     conversation.updated_at = now
     submission.ticket_id = ticket.id
     submission.conversation_id = conversation.id
+    activity_details = {"source": "shopify_widget_test" if is_test else "shopify_widget"}
+    if is_test:
+        activity_details["test_session_id"] = test_claims["sid"]
     db.add(
         TicketActivity(
             organization_id=widget.organization_id,
             ticket_id=ticket.id,
             actor_user_id=None,
             activity_type="created",
-            details={"source": "shopify_widget"},
+            details=activity_details,
         )
     )
-    response = make_start_response(submission, widget)
+    response = make_start_response(submission, widget, test_claims)
     # The browser can open SSE as soon as it receives this acknowledgment.
     await db.commit()
     return response

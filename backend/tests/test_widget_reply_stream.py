@@ -95,18 +95,12 @@ def test_event_has_scoped_sequence_and_validated_payload():
         )
 
 
-def test_transcript_allows_social_turns_but_excludes_historical_order_replies():
-    from app.features.ai.application.conversational_intents import widget_conversational_reply
-
-    greeting = widget_conversational_reply("hello")
-    assert greeting is not None
+def test_transcript_with_history_is_not_used_for_provisional_streaming():
     transcript = [
         {"sender": "customer", "content": "hello"},
-        {"sender": "assistant", "content": greeting[0]},
+        {"sender": "assistant", "content": "Hi there! How can I help?"},
         {"sender": "customer", "content": "What is the return policy?"},
     ]
-    assert _can_stream_transcript(transcript)
-    transcript[1]["content"] = "Your verified order #123 is on the way."
     assert not _can_stream_transcript(transcript)
     assert _stream_conversation_context("What is the return policy?", transcript) == []
     assert _stream_conversation_context("What about that one?", transcript) is None

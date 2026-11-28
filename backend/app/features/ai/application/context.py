@@ -7,9 +7,6 @@ from sqlalchemy import select, tuple_
 
 from app.db.session import SessionLocal, set_tenant_context
 from app.features.ai.application.conversation_understanding import understand_conversation_turn
-from app.features.ai.application.conversational_intents import (
-    should_skip_knowledge_retrieval,
-)
 from app.features.ai.application.evidence_assessment import assess_knowledge_evidence
 from app.features.ai.application.follow_up import PENDING_KEY
 from app.features.ai.application.policy_follow_up import FollowUpInterpretation
@@ -211,10 +208,9 @@ async def load_execution_context(
 
             if plan_playground_turn(question, conversation_context) is not None:
                 return execution, question, conversation_context, [], [], [], integration_context
-        channel = "playground" if execution.kind == "playground" else "widget"
         if include_knowledge is False or (
             include_knowledge is None and execution.kind == "widget_reply"
-        ) or should_skip_knowledge_retrieval(execution.question, channel=channel):
+        ):
             return execution, question, conversation_context, [], [], [], integration_context
         search_result = (
             await search_agent_knowledge(

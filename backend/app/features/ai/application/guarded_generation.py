@@ -66,12 +66,26 @@ async def generate_guarded_draft(
     if order_text and not evidence.items:
         return GuardedDraft(order_text, True, None, [], outcomes, {}, None)
     if requires_evidence and evidence.status != "verified":
-        logger.info("rag_grounding_debug execution_id=%s stage=no_evidence evidence_status=%s evidence_count=%d retrieval=%s", execution_id, evidence.status, len(evidence.items), [{k: outcome.get(k) for k in ("tool", "status", "result_count", "retrieval_outcome", "embedding_status")} for outcome in outcomes if outcome.get("tool") == "tenant_knowledge_search"])
-        return GuardedDraft(
-            _SAFE_FALLBACK, False, "no_verified_evidence", [],
-            [*outcomes, {"tool": "claim_grounding", "status": "blocked", "reason": "no_verified_evidence"}],
-            {}, None, answer_resolution="no_relevant_evidence",
+        logger.info(
+            "rag_grounding_debug execution_id=%s stage=no_evidence evidence_status=%s "
+            "evidence_count=%d retrieval=%s",
+            execution_id,
+            evidence.status,
+            len(evidence.items),
+            [
+                {
+                    key: outcome.get(key)
+                    for key in (
+                        "tool", "status", "result_count", "retrieval_outcome", "embedding_status",
+                    )
+                }
+                for outcome in outcomes
+                if outcome.get("tool") == "tenant_knowledge_search"
+            ],
         )
+        # A missing-source answer may still be ordinary conversation. Let the
+        # composer draft it, then require the independent verifier to classify
+        # every claim as general; store-specific claims cannot pass without sources.
     agent_input = build_agent_input(question, transcript, channel=execution_kind)
     composed = await compose_natural_answer(agent_input, evidence, instructions=instructions)
     # A safe non-answer can miss an entailed policy scope. Reconsider once,

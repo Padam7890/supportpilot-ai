@@ -170,6 +170,7 @@ class AutomationExecutionHandler(JobHandler):
                 )
                 if version is None or message is None or ticket is None or conversation is None:
                     raise RuntimeError("automation_source_unavailable")
+                is_test_ticket = ticket.source == "shopify_widget_test"
                 definition = WorkflowDefinition.model_validate(version.definition)
                 prior_customer_messages = await db.scalar(
                     select(func.count(Message.id)).where(
@@ -242,8 +243,8 @@ class AutomationExecutionHandler(JobHandler):
                     if persisted_branch is None and (definition.conditions or definition.branches or definition.else_actions):
                         execution.result = [{
                             "action": "branch_selection",
-                            "outcome": "applied",
-                            "detail": selected_branch,
+                            "outcome": "simulated" if is_test_ticket else "applied",
+                            "detail": f"TEST: selected {selected_branch}" if is_test_ticket else selected_branch,
                         }]
                     branch = next(
                         (item for item in definition.branches if selected_branch == f"branch:{item.id}"),
@@ -256,9 +257,10 @@ class AutomationExecutionHandler(JobHandler):
                         if branch is not None
                         else definition.else_actions
                     )
-                    execution.result = _merge_action_results(
-                        execution.result,
-                        await _apply_actions(
+                    action_results = (
+                        _simulate_test_actions(selected_actions)
+                        if is_test_ticket
+                        else await _apply_actions(
                             db,
                             organization_id=job.organization_id,
                             execution_id=execution.id,
@@ -271,9 +273,29 @@ class AutomationExecutionHandler(JobHandler):
                             ticket=ticket,
                             conversation=conversation,
                             actions=selected_actions,
-                        ),
+                        )
+                    )
+                    if is_test_ticket:
+                        execution.result = [{
+                            "action": "test_sandbox",
+                            "outcome": "simulated",
+                            "detail": "TEST: published workflow conditions were evaluated; no workflow effects were applied.",
+                        }]
+                    execution.result = _merge_action_results(
+                        execution.result,
+                        action_results,
                     )
                 outcomes = execution.result
+                if is_test_ticket and not any(
+                    isinstance(item, dict) and item.get("action") == "test_sandbox"
+                    for item in outcomes
+                ):
+                    execution.result.insert(0, {
+                        "action": "test_sandbox",
+                        "outcome": "simulated",
+                        "detail": "TEST: workflow trigger/conditions were evaluated; no workflow effects were applied.",
+                    })
+                    outcomes = execution.result
                 waiting_for_approval = any(
                     item.get("outcome") == "waiting_approval" for item in outcomes
                 )
@@ -285,6 +307,18 @@ class AutomationExecutionHandler(JobHandler):
                 execution.locked_until = None
                 execution.lease_token = None
                 execution.completed_at = None if waiting_for_approval else datetime.now(UTC)
+                if is_test_ticket:
+                    db.add(TicketActivity(
+                        organization_id=job.organization_id,
+                        ticket_id=ticket.id,
+                        actor_user_id=None,
+                        activity_type="automation_test_simulated",
+                        details={
+                            "test": True,
+                            "execution_id": str(execution.id),
+                            "result": execution.result,
+                        },
+                    ))
                 await db.commit()
         except (SQLAlchemyError, RuntimeError, ValueError, TypeError) as exc:
             logger.warning(
@@ -376,6 +410,23 @@ def _merge_action_results(
         else:
             merged.append(item)
     return [*markers, *merged]
+
+
+def _simulate_test_actions(actions: list[Action]) -> list[dict[str, object]]:
+    """Describe actions selected in a synthetic widget run without applying effects."""
+    outcomes: list[dict[str, object]] = []
+    for action in actions:
+        if action.kind == "request_commerce_approval":
+            detail = (
+                "TEST: cancellation approval path matched; this would require a verified synthetic order "
+                "and human approval. No Shopify lookup, CommerceAction, or provider mutation was performed."
+            )
+        elif action.kind in {"lookup_shopify_order", "search_shopify_catalog"}:
+            detail = "TEST: this read action was not sent to Shopify."
+        else:
+            detail = "TEST: action was selected by the workflow but not applied to workspace records."
+        outcomes.append({"action": action.kind, "outcome": "simulated", "detail": detail})
+    return outcomes
 
 
 async def _append_internal_note(

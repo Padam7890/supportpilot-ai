@@ -79,8 +79,10 @@ export function getDashboardNavigation(role: string): DashboardNavigationGroup[]
   }));
 }
 
-export function isDashboardNavigationLinkActive(pathname: string, link: DashboardNavigationLink): boolean {
+export function isDashboardNavigationLinkActive(pathname: string, link: DashboardNavigationLink, hash?: string): boolean {
   const route = link.href.split("#", 1)[0];
+  const linkHash = link.href.includes("#") ? `#${link.href.split("#", 2)[1]}` : undefined;
+  if (linkHash && hash !== undefined) return pathname === route && hash === linkHash;
   if (link.exact) return pathname === route;
   return pathname === route || pathname.startsWith(`${route}/`);
 }

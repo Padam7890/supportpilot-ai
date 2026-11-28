@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.features.ai.application.conversation_context_builder import build_agent_input
 from app.features.ai.application.intent_routing.schemas import (
     DeterministicRouteAssessment,
+    Intent,
     RoutingDecision,
 )
 from app.features.ai.infrastructure.llm_gateway import (
@@ -23,13 +24,19 @@ from app.features.ai.infrastructure.llm_gateway import (
 
 logger = logging.getLogger(__name__)
 
-_JSON_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
+_ALLOWED_INTENTS = ", ".join(intent.value for intent in Intent)
+_JSON_FENCE =re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 
 _SYSTEM = (
-    "You classify customer support intent only. Reply with JSON matching the schema. "
+    "Classify the latest customer message semantically, not only as a customer-support request. "
+    "Reply with JSON matching the schema. "
     "Do not include tool names, URLs, SQL, or policy claims. "
-    "Use general only for standalone conversation or general information unrelated to this store. Never authorize refunds, cancellations, or order access. "
-    "Independently classify the speech act of the latest customer message. Information requests ask for an answer, explanation, help or store facts, including indirect requests without a question mark. "
+    "Use the full message and conversation; do not rely on memorized phrase patterns. "
+    "Ordinary conversation, general information unrelated to this store, and questions about the assistant's role, capabilities, or current activity are general intent. "
+    "Answer those from the assistant's actual role and available conversation context; do not turn them into store-knowledge questions. "
+    "The latest customer message determines the primary intent. Use earlier turns only to resolve references or an active question; a clear change of subject supersedes prior support topics. "
+    "Store policies, products, prices, availability, shipping, and customer/order facts require authorized verified sources, even when phrased casually or indirectly. Never authorize refunds, cancellations, or order access. "
+    "Independently classify the speech act of the latest customer message. Information requests ask for an answer, explanation, help, a general conversational answer, or store facts, including indirect requests without a question mark. "
     "Statements, corrections, denials and answers to a previous question are NOT information requests merely because they mention store policies, refund or delivery. When the act is uncertain, use unclear. "
 )
 
@@ -96,8 +103,12 @@ def _build_user_prompt(
         f"Latest message:\n{context.message}\n"
         "Return JSON with keys: intents (list of {intent, confidence, requires_knowledge, "
         "requires_tools}), requires_context, should_clarify, reason_code, customer_message_act. "
+        f"Each intent MUST be exactly one of: {_ALLOWED_INTENTS}. Do not invent other intent names; "
+        "greetings and small talk use greeting or general. "
         "customer_message_act MUST be one of information_request, statement, correction, contextual_reply, unclear. "
         "Classify this field from the latest turn in conversation context independently of the intent topic. "
+        "A question about the assistant's role, capabilities, or current activity is both general intent and an information_request; it does not require store knowledge. "
+        "Use earlier turns to resolve references only; do not classify a clear new subject as a continuation of an older order, product, or policy topic. "
         "Examples: \"Do you deliver to Pokhara?\" -> information_request; "
         "\"I need your refund policy\" -> information_request; "
         "\"I did not demand any refund\" -> statement (or correction when clearly correcting prior context); "

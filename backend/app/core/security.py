@@ -131,20 +131,25 @@ def decode_invitation_token(token: str) -> dict:
 
 
 def create_widget_visitor_token(
-    *, organization_id: str, widget_public_id: str, conversation_id: str, expires_at: datetime
+    *, organization_id: str, widget_public_id: str, conversation_id: str, expires_at: datetime,
+    test_session_id: str | None = None, test_origin: str | None = None,
 ) -> str:
     """Create a narrowly scoped storefront visitor token, never a workspace token."""
     issued_at = datetime.now(UTC)
     # Retries reuse the original expiry and cannot extend a visitor session.
-    return jwt.encode(
-        {
+    claims = {
             "sub": conversation_id,
             "org": organization_id,
             "wid": widget_public_id,
             "typ": "widget_visitor",
             "iat": issued_at,
             "exp": expires_at,
-        },
+        }
+    if test_session_id and test_origin:
+        claims["sid"] = test_session_id
+        claims["ori"] = test_origin
+    return jwt.encode(
+        claims,
         settings.jwt_secret,
         algorithm=ALGORITHM,
     )
@@ -154,4 +159,27 @@ def decode_widget_visitor_token(token: str) -> dict:
     claims = jwt.decode(token, settings.jwt_secret, algorithms=[ALGORITHM])
     if claims.get("typ") != "widget_visitor":
         raise jwt.InvalidTokenError("Expected widget visitor token")
+    return claims
+
+
+def create_widget_test_token(
+    *, organization_id: str, widget_public_id: str, test_session_id: str, origin: str,
+    expires_at: datetime,
+) -> str:
+    """Mint a short-lived, origin-bound token for an authenticated workspace test chat."""
+    issued_at = datetime.now(UTC)
+    return jwt.encode(
+        {
+            "org": organization_id, "wid": widget_public_id, "sid": test_session_id,
+            "ori": origin, "typ": "widget_test", "iat": issued_at, "exp": expires_at,
+        },
+        settings.jwt_secret,
+        algorithm=ALGORITHM,
+    )
+
+
+def decode_widget_test_token(token: str) -> dict:
+    claims = jwt.decode(token, settings.jwt_secret, algorithms=[ALGORITHM])
+    if claims.get("typ") != "widget_test":
+        raise jwt.InvalidTokenError("Expected widget test token")
     return claims

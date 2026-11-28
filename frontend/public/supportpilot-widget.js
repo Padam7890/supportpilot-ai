@@ -6,13 +6,21 @@
     return;
   }
 
-  if (document.getElementById("supportpilot-widget-host")) return;
-
   let apiBase = (script.getAttribute("data-api-base") || new URL("/api", script.src).href).replace(/\/$/, "");
   if (apiBase.endsWith("/api/widget")) apiBase = apiBase.slice(0, -"/widget".length);
 
   const sessionKey = `supportpilot-widget-session:${publicId}`;
-  const pendingKey = `supportpilot-widget-pending:${publicId}`;
+  const testToken = script.getAttribute("data-widget-test-token");
+  const testSessionId = script.getAttribute("data-widget-test-session-id");
+  const isTestSession = Boolean(testToken && testSessionId);
+  const runtimeKey = `${publicId}:${isTestSession ? `test:${testSessionId}` : "storefront"}`;
+  const existingRuntime = window.__supportPilotWidgetRuntime;
+  if (existingRuntime?.key === runtimeKey && document.getElementById("supportpilot-widget-host")) return;
+  if (typeof existingRuntime?.destroy === "function") existingRuntime.destroy();
+  else document.getElementById("supportpilot-widget-host")?.remove();
+
+  const storageSessionKey = isTestSession ? `${sessionKey}:test:${testSessionId}` : sessionKey;
+  const pendingKey = `${storageSessionKey}:pending`;
   const host = document.createElement("div");
   host.id = "supportpilot-widget-host";
   host.style.cssText = "all:initial!important;position:fixed!important;right:20px!important;bottom:20px!important;z-index:2147483000!important;display:block!important;visibility:visible!important;opacity:1!important;pointer-events:auto!important";
@@ -39,6 +47,7 @@
       .store-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:750}
       .assistant-name{display:block;color:#e1e8ff;font-size:11px;font-weight:500}
       .availability{display:inline-flex;align-items:center;gap:5px;margin-top:2px;color:#dce7ff;font-size:10px}
+      .test-label{display:inline-flex;margin-top:4px;padding:2px 7px;border:1px solid #ffffff55;border-radius:999px;background:#ffffff20;color:#fff;font-size:9px;font-weight:700;letter-spacing:.04em}
       .dot{width:7px;height:7px;border-radius:50%;background:#5ef0b0;box-shadow:0 0 0 3px #5ef0b020}
       .close{display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:11px;background:#ffffff1f;color:#fff;font-size:22px;line-height:1}
       .close:hover{background:#ffffff32}
@@ -101,7 +110,7 @@
       <section class="panel" id="supportpilot-chat-panel" role="dialog" aria-label="Customer support chat" aria-modal="false" aria-hidden="true">
         <header class="head">
           <span class="brand-mark" aria-hidden="true">S</span>
-          <div class="brand-copy"><div class="store-name">Support</div><span class="assistant-name">AI support assistant</span><span class="availability"><i class="dot" aria-hidden="true"></i><span class="availability-text">Chat available</span></span></div>
+          <div class="brand-copy"><div class="store-name">Support</div><span class="assistant-name">AI support assistant</span><span class="availability"><i class="dot" aria-hidden="true"></i><span class="availability-text">Chat available</span></span>${isTestSession ? '<span class="test-label">TEST SESSION · INBOX RECORD</span>' : ""}</div>
           <button class="close" type="button" aria-label="Close support chat">×</button>
         </header>
         <div class="thread" aria-live="polite" aria-relevant="additions text"></div>
@@ -350,6 +359,12 @@
       button.append(icon, text);
       button.addEventListener("click", () => {
         compose.value = message;
+        if (isTestSession) {
+          resizeComposer();
+          compose.focus({ preventScroll: true });
+          setStatus("Suggested test message is ready. Review it and press Send to submit.");
+          return;
+        }
         sendMessage();
       });
       actions.appendChild(button);
@@ -399,6 +414,49 @@
   function addOrderVerificationCard() {
     const card = document.createElement("section");
     card.className = "context-card";
+    if (isTestSession) {
+      const testOrderNumber = `TEST-${(session?.conversation_id || testSessionId).replaceAll("-", "").slice(0, 8).toUpperCase()}`;
+      card.setAttribute("aria-label", "TEST synthetic order cancellation simulation");
+      const title = document.createElement("h3");
+      title.textContent = "TEST · Simulate order cancellation";
+      const description = document.createElement("p");
+      description.textContent = `Synthetic order ${testOrderNumber} is treated as verified for this simulation. No email, customer contact, or Shopify request will be made.`;
+      const reason = document.createElement("input");
+      reason.maxLength = 500;
+      reason.placeholder = "Reason for the test cancellation";
+      reason.setAttribute("aria-label", "Reason for the synthetic test cancellation");
+      const request = document.createElement("button");
+      request.type = "button";
+      request.className = "card-button";
+      request.textContent = "Simulate approval request";
+      const message = document.createElement("div");
+      message.className = "card-status";
+      message.setAttribute("role", "status");
+      request.addEventListener("click", async () => {
+        if (!session) return showCardError(message, "Send a test message first to start a synthetic chat.");
+        if (reason.value.trim().length < 5) return showCardError(message, "Add a short reason for the test cancellation.");
+        request.disabled = true;
+        message.textContent = "Running the TEST authorization and eligibility checks…";
+        message.classList.remove("card-error");
+        try {
+          const result = await callVisitorApi(`/widget/conversations/${encodeURIComponent(session.conversation_id)}/test-cancellation`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ reason: reason.value.trim() }),
+          });
+          message.textContent = result.message;
+          reason.disabled = true;
+          request.textContent = "TEST simulation complete";
+        } catch (error) {
+          showCardError(message, error.message || "Could not simulate the test cancellation.");
+          request.disabled = false;
+        }
+      });
+      card.append(title, description, reason, request, message);
+      thread.appendChild(card);
+      card.scrollIntoView({ block: "nearest" });
+      return;
+    }
     card.setAttribute("aria-label", "Verify an order");
     const title = document.createElement("h3");
     title.textContent = "Verify your order";
@@ -579,7 +637,7 @@
   async function callVisitorApi(path, init = {}) {
     const response = await fetch(`${apiBase}${path}`, {
       ...init,
-      headers: { ...(init.headers || {}), authorization: `Bearer ${session.visitor_token}` },
+      headers: { ...(init.headers || {}), authorization: `Bearer ${session.visitor_token}`, ...(testToken ? { "x-widget-test-token": testToken } : {}) },
       credentials: "omit",
     });
     const body = await response.json().catch(() => ({}));
@@ -592,23 +650,23 @@
     const productId = product?.product_id || "none";
     const key = `${messageId}:${eventType}:${productId}`;
     let tracked;
-    try { tracked = JSON.parse(sessionStorage.getItem(`${sessionKey}:events`) || "{}"); } catch { tracked = {}; }
+    try { tracked = JSON.parse(sessionStorage.getItem(`${storageSessionKey}:events`) || "{}"); } catch { tracked = {}; }
     if (tracked[key]) return;
     const eventId = crypto.randomUUID();
     tracked[key] = eventId;
-    sessionStorage.setItem(`${sessionKey}:events`, JSON.stringify(tracked));
+    sessionStorage.setItem(`${storageSessionKey}:events`, JSON.stringify(tracked));
     callVisitorApi(`/widget/conversations/${encodeURIComponent(session.conversation_id)}/recommendation-events`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ event_id: eventId, message_id: messageId, event_type: eventType, ...(product?.product_id ? { product_id: product.product_id } : {}), ...(product?.variant_id ? { variant_id: product.variant_id } : {}) }),
     }).catch(() => {
       delete tracked[key];
-      sessionStorage.setItem(`${sessionKey}:events`, JSON.stringify(tracked));
+      sessionStorage.setItem(`${storageSessionKey}:events`, JSON.stringify(tracked));
     });
   }
 
   function readSession() {
-    try { session = JSON.parse(sessionStorage.getItem(sessionKey) || "null"); }
+    try { session = JSON.parse(sessionStorage.getItem(storageSessionKey) || "null"); }
     catch { session = null; }
   }
 
@@ -773,7 +831,7 @@
     const query = streamCursor ? `?after=${encodeURIComponent(streamCursor)}` : "";
     const response = await fetch(
       `${apiBase}/widget/conversations/${encodeURIComponent(activeSession.conversation_id)}/reply-stream${query}`,
-      { headers: { accept: "text/event-stream", authorization: `Bearer ${activeSession.visitor_token}` }, credentials: "omit", signal },
+      { headers: { accept: "text/event-stream", authorization: `Bearer ${activeSession.visitor_token}`, ...(testToken ? { "x-widget-test-token": testToken } : {}) }, credentials: "omit", signal },
     );
     if (!response.ok || !response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) return true;
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -875,7 +933,7 @@
     if (!session || (idleOnly && streamController)) return;
     const generationAtRequest = streamGeneration;
     const response = await fetch(`${apiBase}/widget/conversations/${encodeURIComponent(session.conversation_id)}`, {
-      headers: { authorization: `Bearer ${session.visitor_token}` },
+      headers: { authorization: `Bearer ${session.visitor_token}`, ...(testToken ? { "x-widget-test-token": testToken } : {}) },
       credentials: "omit",
       signal,
     });
@@ -987,7 +1045,7 @@
   async function ensureConfig() {
     if (config) return config;
     await loadRecommendationUI();
-    const response = await fetch(`${apiBase}/widget/${encodeURIComponent(publicId)}/config`, { credentials: "omit" });
+    const response = await fetch(`${apiBase}/widget/${encodeURIComponent(publicId)}/config`, { credentials: "omit", headers: testToken ? { "x-widget-test-token": testToken } : {} });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(safeError(body, "Chat is unavailable for this store."));
     config = body;
@@ -1073,14 +1131,14 @@
         const attempt = makeFirstAttempt(body);
         const response = await fetch(`${apiBase}/widget/${encodeURIComponent(publicId)}/messages`, {
           method: "POST",
-          headers: { "content-type": "application/json", "idempotency-key": attempt.key },
+          headers: { "content-type": "application/json", "idempotency-key": attempt.key, ...(testToken ? { "x-widget-test-token": testToken } : {}) },
           body: JSON.stringify(body),
           credentials: "omit",
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(safeError(result, "Could not send your message."));
         session = { conversation_id: result.conversation_id, visitor_token: result.visitor_token };
-        sessionStorage.setItem(sessionKey, JSON.stringify(session));
+        sessionStorage.setItem(storageSessionKey, JSON.stringify(session));
         sessionStorage.removeItem(pendingKey);
         firstAttempt = null;
       } else {
@@ -1133,10 +1191,11 @@
     sendButton.disabled = !compose.value.trim() || pending;
   }
 
-  document.addEventListener("visibilitychange", () => {
+  const onVisibilityChange = () => {
     if (document.visibilityState === "hidden") stopHistoryPolling();
     else scheduleHistoryPoll(true);
-  });
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
   launcher.addEventListener("click", openChat);
   shadow.querySelector(".close").addEventListener("click", closeChat);
   shadow.addEventListener("keydown", (event) => {
@@ -1151,4 +1210,14 @@
     event.preventDefault();
     sendMessage();
   });
+  window.__supportPilotWidgetRuntime = {
+    key: runtimeKey,
+    destroy() {
+      stopHistoryPolling();
+      stopReplyStream();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      host.remove();
+    },
+  };
+  if (isTestSession) setTimeout(openChat, 0);
 })();

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -83,10 +84,12 @@ export function DashboardTopbar(props: DashboardTopbarProps) {
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Help menu"/>}><CircleHelp size={16}/></DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
-          <DropdownMenuLabel>Help & workspace</DropdownMenuLabel>
-          <DropdownMenuItem render={<Link href="/dashboard/knowledge"/>}><BookOpen size={14}/>Knowledge library</DropdownMenuItem>
-          <DropdownMenuItem render={<Link href="/dashboard/widget"/>}><Search size={14}/>Widget setup</DropdownMenuItem>
-          <DropdownMenuItem render={<Link href="/dashboard/inbox"/>}>Open inbox</DropdownMenuItem>
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Help & workspace</DropdownMenuLabel>
+            <DropdownMenuItem render={<Link href="/dashboard/knowledge"/>}><BookOpen size={14}/>Knowledge library</DropdownMenuItem>
+            <DropdownMenuItem render={<Link href="/dashboard/widget"/>}><Search size={14}/>Widget setup</DropdownMenuItem>
+            <DropdownMenuItem render={<Link href="/dashboard/inbox"/>}>Open inbox</DropdownMenuItem>
+          </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -99,7 +102,9 @@ export function DashboardTopbar(props: DashboardTopbarProps) {
           <UserRound size={14} className="hidden text-muted-foreground sm:inline"/>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60">
-          <DropdownMenuLabel className="font-normal"><span className="block truncate font-semibold text-foreground">{props.user.full_name}</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{props.user.email}</span><span className="mt-1 block truncate text-[10px] capitalize text-muted-foreground">{props.user.organization?.name} · {props.user.role}</span></DropdownMenuLabel>
+          <DropdownMenuGroup>
+            <DropdownMenuLabel className="font-normal"><span className="block truncate font-semibold text-foreground">{props.user.full_name}</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{props.user.email}</span><span className="mt-1 block truncate text-[10px] capitalize text-muted-foreground">{props.user.organization?.name} · {props.user.role}</span></DropdownMenuLabel>
+          </DropdownMenuGroup>
           <DropdownMenuSeparator/>
           <DropdownMenuItem onClick={props.onSignOut}>Switch workspace</DropdownMenuItem>
           <DropdownMenuItem onClick={props.onSignOut}><LogOut size={14}/>Sign out</DropdownMenuItem>
