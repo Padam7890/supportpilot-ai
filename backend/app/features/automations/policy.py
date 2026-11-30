@@ -112,6 +112,56 @@ def _conditions_match(conds: list[Condition], mode: str, ctx: EvaluationContext)
     return all(results)
 
 
+def _group_provably_fails_on_text(conditions: Sequence[Condition], mode: str, message: str) -> bool:
+    """True only when keyword conditions alone already decide the group is false.
+
+    Message text never changes after it is stored, so a failed keyword check stays
+    failed. Every other condition depends on ticket state that earlier workflows may
+    change, so it is treated as "could still match".
+    """
+    if not conditions:
+        return False
+    ctx = _text_only_context(message)
+    keyword_results = [
+        evaluate_one_condition(condition, ctx)
+        for condition in conditions
+        if condition.kind == "contains_keyword"
+    ]
+    if mode == "any":
+        return len(keyword_results) == len(conditions) and not any(keyword_results)
+    return any(result is False for result in keyword_results)
+
+
+def _text_only_context(message: str) -> EvaluationContext:
+    return EvaluationContext(
+        message=message, ticket_priority="", ticket_status="", channel="",
+        is_first_customer_message=False, assignee_present=False, conversation_ai_mode="",
+        shopify_connected=False, trigger_ai_agent_id=None, trigger_integration_connection_id=None,
+        conversation_ai_agent_id=None, conversation_integration_connection_id=None,
+    )
+
+
+def workflow_cannot_run_for_message(
+    definition: WorkflowDefinition, *, message: str, is_first_customer_message: bool,
+) -> bool:
+    """Decide at enqueue time, without ticket state, that a workflow can never act.
+
+    Used to avoid queueing an execution per active workflow per message when the
+    worker would only record "skipped". Conservative: any doubt returns False.
+    """
+    trig = definition.trigger
+    if trig.kind == "customer_message_received" and trig.first_message_only and not is_first_customer_message:
+        return True
+    if definition.else_actions:
+        return False
+    if not _group_provably_fails_on_text(definition.conditions, definition.condition_mode, message):
+        return False
+    return all(
+        _group_provably_fails_on_text(branch.conditions, branch.condition_mode, message)
+        for branch in definition.branches
+    )
+
+
 def _condition_label(condition: Condition) -> str:
     if condition.kind == "contains_keyword":
         return f'Message contains “{condition.value}”'

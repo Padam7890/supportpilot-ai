@@ -558,3 +558,96 @@ async def test_concurrent_dispatchers_process_tenant_jobs_once(client, messages_
         f"handler_p50_ms={statistics.median(handler_latencies) * 1000:.2f} "
         f"handler_p95_ms={statistics.quantiles(handler_latencies, n=20)[18] * 1000:.2f}"
     )
+
+
+@pytest.mark.anyio
+async def test_handoff_workflow_runs_before_the_ai_reply(client):
+    # Regression: the AI answered before a "hand off to a human" workflow switched the
+    # conversation to Human mode. Replies now wait for the conversation's workflow runs.
+    from app.models import AIExecution
+    from app.services.ai_worker import claim_ai_execution
+
+    origin = "https://automation-handoff.example"
+    auth, organization_id, public_id = await setup_widget(
+        client, "automation-handoff", origin, ai_enabled=True, ai_reply_mode="auto_reply",
+    )
+    headers = bearer(auth["access_token"])
+    created = await client.post(
+        "/api/v1/automations",
+        headers=headers,
+        json={
+            "name": "Hand off on request",
+            "definition": {
+                "trigger": {"kind": "customer_message_received"},
+                "conditions": [{"kind": "contains_keyword", "value": "real person"}],
+                "actions": [{"kind": "set_conversation_ai_mode", "mode": "human"}],
+            },
+        },
+    )
+    assert created.status_code == 201, created.text
+    published = await client.post(f"/api/v1/automations/{created.json()['id']}/publish", headers=headers)
+    assert published.status_code == 200, published.text
+
+    incoming = await client.post(
+        f"/api/v1/widget/{public_id}/messages",
+        headers={"Origin": origin, "Idempotency-Key": "automation-handoff-key-0001"},
+        json={"content": "I want a real person please"},
+    )
+    assert incoming.status_code == 201, incoming.text
+
+    assert await claim_ai_execution(organization_id) is None, "reply must wait for the workflow"
+    worker = AutomationExecutionHandler()
+    job = await worker.claim(organization_id)
+    assert job is not None
+    await worker.process(job)
+
+    execution_id = await claim_ai_execution(organization_id)
+    assert execution_id is not None
+    async with SessionLocal() as db:
+        await set_tenant_context(db, organization_id)
+        execution = await db.scalar(select(AIExecution).where(AIExecution.id == execution_id))
+        conversation_id = execution.conversation_id
+    from app.models import Conversation
+
+    async with SessionLocal() as db:
+        await set_tenant_context(db, organization_id)
+        conversation = await db.scalar(select(Conversation).where(Conversation.id == conversation_id))
+        assert conversation.ai_mode == "human"
+
+
+@pytest.mark.anyio
+async def test_unrelated_workflow_is_not_queued_and_does_not_delay_reply(client):
+    from app.services.ai_worker import claim_ai_execution
+
+    origin = "https://automation-unrelated.example"
+    auth, organization_id, public_id = await setup_widget(
+        client, "automation-unrelated", origin, ai_enabled=True, ai_reply_mode="auto_reply",
+    )
+    headers = bearer(auth["access_token"])
+    created = await client.post(
+        "/api/v1/automations",
+        headers=headers,
+        json={
+            "name": "Refund priority",
+            "definition": {
+                "trigger": {"kind": "customer_message_received"},
+                "conditions": [{"kind": "contains_keyword", "value": "refund"}],
+                "actions": [{"kind": "set_priority", "value": "urgent"}],
+            },
+        },
+    )
+    assert created.status_code == 201, created.text
+    await client.post(f"/api/v1/automations/{created.json()['id']}/publish", headers=headers)
+    incoming = await client.post(
+        f"/api/v1/widget/{public_id}/messages",
+        headers={"Origin": origin, "Idempotency-Key": "automation-unrelated-key-01"},
+        json={"content": "What are your opening hours?"},
+    )
+    assert incoming.status_code == 201, incoming.text
+    async with SessionLocal() as db:
+        await set_tenant_context(db, organization_id)
+        queued = await db.scalar(
+            select(AutomationExecution.id).where(AutomationExecution.organization_id == organization_id)
+        )
+    assert queued is None
+    assert await claim_ai_execution(organization_id) is not None

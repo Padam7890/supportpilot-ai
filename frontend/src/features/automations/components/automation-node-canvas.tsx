@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui";
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { ArrowDown, ArrowUp, ClipboardList, Filter, Move, Plus, Redo2, Trash2, Undo2, Zap } from "lucide-react";
 import { defaultCanvasLayout, WORKFLOW_CANVAS } from "../utils/canvas-layout";
 import type { CanvasPosition, Condition, DraftStep, WorkflowCanvasLayout, WorkflowDraft } from "../types/workflow-draft";
@@ -10,15 +10,16 @@ const NODE_X_MAX = CANVAS_WIDTH - NODE_WIDTH;
 const NODE_Y_MAX = 1800;
 const CANVAS_BOTTOM_PADDING = 120;
 const BRANCH_NODE_WIDTH = 220;
+const MIN_ZOOM = 0.5;
 const BRANCH_NODE_HEIGHT = 152;
 /** Grid lines for the scroll region (same tint as node cards’ canvas area). */
 const CANVAS_GRID_BG =
   "linear-gradient(#e2e8f0 1px, transparent 1px), linear-gradient(90deg, #e2e8f0 1px, transparent 1px)";
 const KEYBOARD_MOVE_STEP = 24;
 /** Visual height for connectors (reference cards are ~single block; keep stable for straight segments). */
-const canvasNodeHeight = 120;
+const canvasNodeHeight = 96;
 const nodeClass =
-  "absolute z-10 box-border min-h-[120px] w-[min(400px,calc(100%-48px))] max-w-[400px] rounded-lg border bg-white p-3.5 text-left text-sm leading-snug text-slate-900 shadow-sm";
+  "group absolute z-10 box-border min-h-[96px] w-[min(400px,calc(100%-48px))] max-w-[400px] rounded-xl border bg-white p-3 text-left text-sm leading-snug text-slate-900 shadow-sm transition-shadow hover:shadow-md";
 const addStepCircleClass =
   "flex size-6 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/15";
 const addStepPopoverClass =
@@ -241,6 +242,36 @@ export function AutomationNodeCanvas({
   const zoomRef = useRef(zoom);
   const dragRef = useRef<DragState | null>(null);
   const addStepPopoverRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const centerCanvas = useCallback((scale: number) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollLeft = Math.max(0, (CANVAS_WIDTH * scale - el.clientWidth) / 2);
+  }, []);
+
+  const fitToView = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || el.clientWidth === 0) return;
+    const fitted = Math.min(1, Math.max(MIN_ZOOM, Number(((el.clientWidth - 32) / (NODE_WIDTH + 160)).toFixed(2))));
+    setZoom(fitted);
+    requestAnimationFrame(() => centerCanvas(fitted));
+  }, [centerCanvas]);
+
+  useEffect(() => {
+    // Keep the node column in view on load and whenever side panels resize the canvas.
+    const el = scrollRef.current;
+    centerCanvas(zoomRef.current || 1);
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let lastWidth = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === lastWidth) return;
+      lastWidth = el.clientWidth;
+      centerCanvas(zoomRef.current || 1);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [centerCanvas]);
 
   useEffect(() => {
     layoutRef.current = canvasLayout;
@@ -532,7 +563,7 @@ export function AutomationNodeCanvas({
 
   return (
     <section aria-label="Automation rule flow" className="relative flex h-full min-h-0 flex-col bg-white">
-      <div className="absolute right-2 top-2 z-20 flex items-center gap-0.5 rounded-md border border-slate-200/80 bg-white/95 px-1 py-0.5 text-slate-600 shadow-sm backdrop-blur-sm">
+      <div className="absolute right-2 top-2 z-20 flex items-center gap-0.5 rounded-lg border border-slate-200/80 bg-white/95 px-1 py-0.5 text-slate-600 shadow-sm backdrop-blur-sm">
         <Button variant="unstyled"
           type="button"
           aria-label="Auto arrange workflow nodes"
@@ -542,11 +573,20 @@ export function AutomationNodeCanvas({
         >
           Arrange
         </Button>
+        <Button variant="unstyled"
+          type="button"
+          aria-label="Fit workflow to view"
+          title="Fit and center the workflow"
+          onClick={fitToView}
+          className="rounded px-2 py-1 text-[10px] font-medium hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/20"
+        >
+          Fit
+        </Button>
         <span className="mx-0.5 h-3.5 w-px bg-slate-200" aria-hidden />
         <Button variant="unstyled"
           type="button"
           aria-label="Zoom out workflow canvas"
-          onClick={() => setZoom((value) => Math.max(0.7, Number((value - 0.1).toFixed(2))))}
+          onClick={() => setZoom((value) => Math.max(MIN_ZOOM, Number((value - 0.1).toFixed(2))))}
           className="rounded px-1.5 py-0.5 text-xs font-medium hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/20"
         >
           −
@@ -584,6 +624,7 @@ export function AutomationNodeCanvas({
       </div>
       <div className="flex min-h-0 flex-1 flex-col">
         <div
+          ref={scrollRef}
           className="min-h-0 flex-1 overflow-auto bg-[#f8fafc]"
           style={{
             backgroundImage: CANVAS_GRID_BG,
@@ -706,7 +747,7 @@ export function AutomationNodeCanvas({
                   </span>
                   <span className="block min-w-0">
                     <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">Trigger</span>
-                    <span className="mt-0.5 block text-[15px] font-semibold text-slate-900">{triggerTitle}</span>
+                    <span className="mt-0.5 block text-sm font-semibold text-slate-900">{triggerTitle}</span>
                     <span className="mt-1 block text-xs text-slate-500">{triggerSubtitle}</span>
                     {draft.trigger.kind === "customer_message_received" && draft.trigger.first_message_only && (
                       <span className="mt-1 block text-xs font-medium text-amber-800">First message in conversation only</span>
@@ -745,7 +786,7 @@ export function AutomationNodeCanvas({
                         <span className="mt-1 block text-xs text-slate-500">{matchLabel}</span>
                       </span>
                     </Button>
-                    <div className="flex items-center gap-0.5">
+                    <div className="flex items-center gap-0.5 opacity-40 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                       {renderMoveHandle(node, `condition ${index + 1}`)}
                       <Button variant="unstyled"
                         type="button"
@@ -804,7 +845,7 @@ export function AutomationNodeCanvas({
                         <span className="mt-0.5 block text-sm font-semibold text-slate-900">{actionSummary(action, memberNamesById, aiAgentNamesById)}</span>
                       </span>
                     </Button>
-                    <div className="flex items-center gap-0.5">
+                    <div className="flex items-center gap-0.5 opacity-40 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                       {renderMoveHandle(node, `action ${index + 1}`)}
                       <Button variant="unstyled"
                         type="button"

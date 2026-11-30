@@ -845,6 +845,70 @@ async def test_widget_human_takeover_during_generation_prevents_late_ai_reply(cl
 
 
 @pytest.mark.anyio
+async def test_widget_automation_note_during_generation_does_not_suppress_ai_reply(client, monkeypatch):
+    # Regression: a workflow's private "system" note landed after the customer message,
+    # was treated as the newest message, and the customer silently got no reply.
+    monkeypatch.setattr(settings, "ai_intent_router_enabled", False)
+    monkeypatch.setattr(settings, "ai_embedding_model", None)
+    origin = "https://store-automation-note.example"
+    _auth, organization_id, public_id = await setup_widget(
+        client, "widget-automation-note", origin, ai_enabled=True, ai_reply_mode="auto_reply",
+    )
+    started_generation = asyncio.Event()
+    finish_generation = asyncio.Event()
+
+    async def delayed_generation(**_kwargs):
+        started_generation.set()
+        await finish_generation.wait()
+        from app.features.ai.application.guarded_generation import GuardedDraft
+
+        return GuardedDraft("Happy to help with that.", True, None, [], [], {"total_tokens": 4}, "test-model")
+
+    monkeypatch.setattr(ai_worker, "generate_guarded_draft", delayed_generation)
+    monkeypatch.setattr(ai_worker, "provider_configuration_error", lambda: None)
+    started = await client.post(
+        f"/api/v1/widget/{public_id}/messages",
+        headers={"Origin": origin, "Idempotency-Key": "widget-automation-note-0001"},
+        json={"content": "Can you help me with delivery times?"},
+    )
+    assert started.status_code == 201, started.text
+    conversation_id = UUID(started.json()["conversation_id"])
+    execution_id = await claim_ai_execution(organization_id)
+    assert execution_id is not None
+
+    task = asyncio.create_task(process_ai_execution(organization_id, execution_id))
+    await asyncio.wait_for(started_generation.wait(), timeout=2)
+    async with SessionLocal() as db:
+        await set_tenant_context(db, organization_id)
+        db.add(Message(
+            organization_id=organization_id,
+            conversation_id=conversation_id,
+            sender_type="system",
+            content="[Automation] Priority raised.",
+        ))
+        await db.commit()
+    finish_generation.set()
+    await asyncio.wait_for(task, timeout=5)
+
+    async with SessionLocal() as db:
+        await set_tenant_context(db, organization_id)
+        execution = await db.scalar(
+            select(AIExecution).where(
+                AIExecution.organization_id == organization_id,
+                AIExecution.id == execution_id,
+            )
+        )
+        assert execution.reply_status != "escalated", execution.safe_summary
+        senders = list(await db.scalars(
+            select(Message.sender_type)
+            .where(Message.organization_id == organization_id, Message.conversation_id == conversation_id)
+            .order_by(Message.created_at, Message.id)
+        ))
+    assert senders.count("customer") == 1
+    assert any(sender in ("assistant", "ai") for sender in senders), senders
+
+
+@pytest.mark.anyio
 async def test_widget_sensitive_auto_reply_escalates_without_model_call(client, monkeypatch):
     auth, organization_id, public_id = await setup_widget(
         client,

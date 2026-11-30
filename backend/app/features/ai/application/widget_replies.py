@@ -366,7 +366,9 @@ async def finish_widget_reply(
             .where(
                 Message.organization_id == organization_id,
                 Message.conversation_id == row.conversation_id,
-                Message.sender_type != "internal_note",
+                # Automation notes and other system events are not replies; they must
+                # not make the customer's message look superseded.
+                Message.sender_type.not_in(("internal_note", "system")),
             )
             .order_by(Message.created_at.desc(), Message.id.desc())
             .limit(1)

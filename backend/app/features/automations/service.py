@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.observability import current_correlation_id
 from app.features.automations.capabilities import missing_capabilities, organization_capabilities
 from app.features.automations.contracts import SUPPORTED_TICKET_STATUSES, Action, WorkflowDefinition
+from app.features.automations.policy import workflow_cannot_run_for_message
 from app.models import (
     AIAgent,
     AutomationExecution,
@@ -278,6 +279,10 @@ async def enqueue_customer_message_workflows(
                 and trig.integration_connection_id != conversation.integration_connection_id
             ):
                 continue
+        if workflow_cannot_run_for_message(
+            definition, message=message.content, is_first_customer_message=is_first_customer_message,
+        ):
+            continue
         inserted = await db.scalar(
             pg_insert(AutomationExecution)
             .values(

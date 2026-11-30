@@ -21,6 +21,14 @@ import {
   Sparkles,
   Ticket,
   ChevronUp,
+  FlaskConical,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Rocket,
+  Save,
+  Workflow,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -60,6 +68,22 @@ import {
 import type { User } from "@/features/auth/types/user.types";
 
 const MAX_DRAFT_HISTORY = 50;
+/** Static class sets so Tailwind can see every column template. */
+function workspaceGridClass(libraryOpen: boolean, inspectorOpen: boolean): string {
+  if (libraryOpen && inspectorOpen) {
+    return "lg:grid-cols-[minmax(0,200px)_minmax(0,1fr)_minmax(0,270px)] xl:grid-cols-[minmax(0,220px)_minmax(0,1fr)_minmax(0,300px)] 2xl:grid-cols-[minmax(0,250px)_minmax(0,1fr)_minmax(0,340px)]";
+  }
+  if (libraryOpen) return "lg:grid-cols-[minmax(0,220px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,250px)_minmax(0,1fr)]";
+  if (inspectorOpen) return "lg:grid-cols-[minmax(0,1fr)_minmax(0,300px)] 2xl:grid-cols-[minmax(0,1fr)_minmax(0,340px)]";
+  return "lg:grid-cols-1";
+}
+
+const GROUP_TONES: Record<"inbox" | "ai" | "messaging" | "shopify", { dot: string; icon: string }> = {
+  inbox: { dot: "bg-teal-500", icon: "bg-teal-50 text-teal-700" },
+  ai: { dot: "bg-violet-500", icon: "bg-violet-50 text-violet-700" },
+  messaging: { dot: "bg-sky-500", icon: "bg-sky-50 text-sky-700" },
+  shopify: { dot: "bg-emerald-500", icon: "bg-emerald-50 text-emerald-700" },
+};
 const DRAFT_AUTOSAVE_DELAY_MS = 900;
 const fieldClass =
   "mt-2 box-border min-h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/20";
@@ -98,6 +122,8 @@ export function AutomationWorkspace() {
   const [selectedStep, setSelectedStep] = useState<DraftStep | null>({ type: "trigger" });
   const [showValidation, setShowValidation] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<"configure" | "test">("configure");
+  const [libraryOpen, setLibraryOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>("all");
   const [libraryQuery, setLibraryQuery] = useState("");
   const [draftHistory, setDraftHistory] = useState<{ past: WorkflowDraft[]; future: WorkflowDraft[] }>({
@@ -351,7 +377,15 @@ export function AutomationWorkspace() {
     onSuccess: (result) => {
       setMutationError(null);
       setPreviewResult(result);
+      setInspectorOpen(true);
       setInspectorTab("test");
+      // Bring the result into view instead of leaving it below the fold.
+      window.setTimeout(() => {
+        // Scroll only the inspector panel; scrollIntoView would also move the canvas.
+        const result = document.getElementById("automation-test-result");
+        const panel = result?.closest<HTMLElement>("[data-inspector-scroll]");
+        if (result && panel) panel.scrollTo({ top: result.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 8, behavior: "smooth" });
+      }, 50);
     },
     onError: (error: Error) => {
       setPreviewResult(null);
@@ -1039,56 +1073,32 @@ export function AutomationWorkspace() {
     );
   }
 
+  const isSaving = create.isPending || saveDraft.isPending;
+  const firstValidationError = draftValidation.errors[0] ?? null;
+  const saveBlockedReason = !editingWorkflow && firstValidationError ? firstValidationError : undefined;
+  const testBlockedReason = firstValidationError ?? (!sampleMessage.trim() ? "Enter a sample customer message in the Test tab." : undefined);
+  const publishBlockedReason = !canManage
+    ? "Only owners and admins can publish."
+    : !editingWorkflow
+      ? "Save the draft before publishing."
+      : firstValidationError ?? (broadPublishBlock && !acknowledgeBroadRule ? "Confirm the broad rule warning before publishing." : undefined);
   return (
-    <div className="flex h-full min-h-0 flex-col bg-slate-50 text-slate-900">
-      <header className="z-10 shrink-0 border-b border-slate-200 bg-white px-4 py-3 sm:px-5">
-        <div className="flex min-w-0 flex-col gap-3">
-          <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <Link
-              href="/dashboard/automations"
-              className="inline-flex min-h-9 shrink-0 items-center gap-1 self-start text-sm font-medium text-slate-600 hover:text-slate-900"
-            >
-              <ChevronLeft size={16} aria-hidden />
-              Automations
-            </Link>
-            <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                aria-label={create.isPending || saveDraft.isPending ? "Saving workflow" : "Save workflow draft"}
-                disabled={create.isPending || saveDraft.isPending || (!editingWorkflow && draftValidation.errors.length > 0)}
-                onClick={handleSaveDraftClick}
-              >
-                {create.isPending || saveDraft.isPending ? "Saving…" : "Save draft"}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                aria-label="Run test with sample data from header"
-                disabled={preview.isPending || draftValidation.errors.length > 0 || !sampleMessage.trim()}
-                onClick={handleTestWorkflow}
-              >
-                {preview.isPending ? "Testing…" : "Test workflow"}
-              </Button>
-              <div className="flex min-w-[7rem] flex-col gap-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="primary"
-                  className="bg-teal-700 hover:bg-teal-800 focus-visible:ring-teal-500/30"
-                  disabled={!canPublish || publish.isPending || !editingWorkflow}
-                  onClick={handlePublish}
-                >
-                  {publish.isPending ? "…" : "Publish"}
-                </Button>
-                {publishErrorSummary}
-              </div>
-            </div>
-          </div>
-          <div className="min-w-0">
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500" htmlFor="workflow-name-input">
+    <div className="flex h-full min-h-0 flex-col bg-slate-100/70 text-slate-900">
+      <header className="z-10 shrink-0 border-b border-slate-200 bg-white/95 px-3 py-2.5 backdrop-blur sm:px-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+          <Link
+            href="/dashboard/automations"
+            aria-label="Back to automations"
+            title="Back to automations"
+            className="grid size-9 shrink-0 place-items-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+          >
+            <ChevronLeft size={18} aria-hidden />
+          </Link>
+          <span className="hidden size-9 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-teal-500 to-teal-700 text-white shadow-sm sm:grid">
+            <Workflow size={17} aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1 basis-64">
+            <label className="sr-only" htmlFor="workflow-name-input">
               Workflow name
             </label>
             <Input
@@ -1098,77 +1108,134 @@ export function AutomationWorkspace() {
               maxLength={120}
               value={draft.name}
               onChange={(e) => updateDraft({ name: e.target.value })}
-              className="min-h-10 w-full max-w-3xl rounded-lg border border-slate-200 bg-white px-3 py-2 text-base font-semibold text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/20"
+              className="h-8 w-full max-w-xl rounded-md border border-transparent bg-transparent px-1.5 text-base font-semibold text-slate-900 shadow-none placeholder:text-slate-400 hover:border-slate-200 focus-visible:border-teal-500 focus-visible:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/20"
               placeholder="Untitled workflow"
             />
-          </div>
-          <div className="min-w-0 border-t border-slate-100 pt-2">
             <p
-              className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[11px] leading-relaxed text-slate-500"
+              className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1.5 text-[11px] leading-relaxed text-slate-500"
               title={`${editingWorkflow ? editingStatus : "New draft"} · ${liveStatusLine} · ${persistStatusLine}`}
             >
-              <span className="min-w-0 shrink">{editingWorkflow ? editingStatus : "New draft"}</span>
-              <span className="text-slate-300" aria-hidden>
-                ·
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-1.5 py-px font-medium text-slate-600">
+                <span className={`size-1.5 rounded-full ${liveVersion != null ? "bg-emerald-500" : "bg-slate-400"}`} aria-hidden />
+                {editingWorkflow ? editingStatus : "New draft"}
               </span>
               <span className="min-w-0 shrink">{liveStatusLine}</span>
-              <span className="text-slate-300" aria-hidden>
-                ·
-              </span>
+              <span className="text-slate-300" aria-hidden>·</span>
               <span className="min-w-0 shrink">{persistStatusLine}</span>
             </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {runsOnEveryLine && (
-              <label className="mt-2 flex cursor-pointer items-start gap-2 text-[11px] text-amber-900">
-                <Checkbox
-                  checked={acknowledgeBroadRule}
-                  onCheckedChange={setAcknowledgeBroadRule}
-                  className="mt-0.5 rounded border-amber-300"
-                />
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
+                <Checkbox checked={acknowledgeBroadRule} onCheckedChange={setAcknowledgeBroadRule} className="rounded border-amber-300" />
                 <span className="leading-snug">Broad rule: no conditions. Confirm before publishing.</span>
               </label>
             )}
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              aria-label={isSaving ? "Saving workflow" : "Save workflow draft"}
+              disabled={isSaving || (!editingWorkflow && draftValidation.errors.length > 0)}
+              title={saveBlockedReason}
+              onClick={handleSaveDraftClick}
+            >
+              <Save size={14} aria-hidden />
+              {isSaving ? "Saving…" : "Save draft"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              aria-label="Run test with sample data from header"
+              disabled={preview.isPending || draftValidation.errors.length > 0 || !sampleMessage.trim()}
+              title={testBlockedReason}
+              onClick={handleTestWorkflow}
+            >
+              <FlaskConical size={14} aria-hidden />
+              {preview.isPending ? "Testing…" : "Test workflow"}
+            </Button>
+            <div className="flex min-w-[7rem] flex-col gap-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                className="bg-teal-700 shadow-sm shadow-teal-700/20 hover:bg-teal-800 focus-visible:ring-teal-500/30"
+                disabled={!canPublish || publish.isPending || !editingWorkflow}
+                title={publishBlockedReason}
+                onClick={handlePublish}
+              >
+                <Rocket size={14} aria-hidden />
+                {publish.isPending ? "Publishing…" : "Publish"}
+              </Button>
+              {publishErrorSummary}
+            </div>
           </div>
         </div>
+        {firstValidationError && (
+          <button
+            type="button"
+            onClick={() => {
+              setShowValidation(true);
+              setInspectorOpen(true);
+              setInspectorTab("configure");
+            }}
+            className="mt-2 flex w-full items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-left text-xs text-amber-900 transition hover:bg-amber-100"
+          >
+            <CircleAlert size={14} className="shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1 truncate">
+              <span className="font-semibold">Fix before saving or testing:</span> {firstValidationError}
+              {draftValidation.errors.length > 1 && ` (+${draftValidation.errors.length - 1} more)`}
+            </span>
+            <span className="shrink-0 font-semibold underline">Show all</span>
+          </button>
+        )}
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-3 pt-3 sm:px-5 lg:overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 sm:p-4 lg:overflow-hidden">
         {(bannerError || successMessage) && (
           <div className="mb-3 flex flex-wrap gap-2">
             {bannerError && (
               <p
                 role="alert"
-                className="flex items-start gap-2 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-xs text-red-800"
+                className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 shadow-sm"
               >
                 <CircleAlert size={16} className="mt-0.5 shrink-0" />
                 {bannerError}
               </p>
             )}
             {successMessage && (
-              <p role="status" className="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+              <p role="status" className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 shadow-sm">
                 {successMessage}
               </p>
             )}
           </div>
         )}
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:min-h-0 lg:grid-cols-[minmax(0,200px)_minmax(0,1fr)_minmax(0,260px)] lg:grid-rows-1 lg:items-stretch lg:gap-3 lg:overflow-hidden xl:grid-cols-[minmax(0,220px)_minmax(0,1fr)_minmax(0,280px)] [&>*]:min-h-0">
-          <aside
-            className="flex max-h-80 min-h-0 flex-col overflow-hidden rounded-md border border-slate-200/90 bg-white lg:max-h-none"
+        <div className={`grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-rows-1 lg:items-stretch lg:overflow-hidden [&>*]:min-h-0 ${workspaceGridClass(libraryOpen, inspectorOpen)}`}>
+          {libraryOpen && <aside
+            className="flex max-h-80 min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:max-h-none"
             aria-label="Node library"
           >
-            <div className="border-b border-slate-100 p-2.5">
+            <div className="border-b border-slate-100 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-900">Add steps</p>
+                <Button variant="unstyled" type="button" aria-label="Hide step library" title="Hide step library" onClick={() => setLibraryOpen(false)} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                  <PanelLeftClose size={15} aria-hidden />
+                </Button>
+              </div>
               <div className="relative">
-                <Search size={14} className="pointer-events-none absolute left-2 top-2 text-slate-400" />
+                <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <Input
                   type="search"
                   value={libraryQuery}
                   onChange={(e) => setLibraryQuery(e.target.value)}
                   placeholder="Search steps"
-                  className="box-border w-full rounded-md border border-slate-200 py-1.5 pl-7 pr-2 text-sm text-slate-900 placeholder:text-slate-400"
+                  className="box-border h-8 w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-2 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:bg-white"
                   aria-label="Search nodes"
                 />
               </div>
-              <div className="mt-2 flex flex-wrap gap-1">
+              <div className="mt-2 grid grid-cols-2 gap-0.5 rounded-lg bg-slate-100 p-0.5 2xl:grid-cols-4">
                 {(
                   [
                     ["all", "All"],
@@ -1181,8 +1248,9 @@ export function AutomationWorkspace() {
                     key={id}
                     type="button"
                     onClick={() => setLibraryFilter(id)}
-                    className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
-                      libraryFilter === id ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-100"
+                    aria-pressed={libraryFilter === id}
+                    className={`truncate rounded-md px-1 py-1 text-[11px] font-medium transition ${
+                      libraryFilter === id ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
                     }`}
                   >
                     {label}
@@ -1190,13 +1258,14 @@ export function AutomationWorkspace() {
                 ))}
               </div>
             </div>
-            <ul className="min-h-0 flex-1 overflow-y-auto p-1.5 text-sm">
+            <ul className="min-h-0 flex-1 overflow-y-auto p-2 text-sm">
               {(["inbox", "ai", "messaging", "shopify"] as const).map((group) => {
                 const inGroup = filteredLibrary.filter((i) => i.group === group);
                 if (inGroup.length === 0) return null;
                 return (
-                  <li key={group} className="mb-2">
-                    <p className="mb-1 px-1 text-[10px] font-medium uppercase tracking-wide text-slate-400">
+                  <li key={group} className="mb-3">
+                    <p className="mb-1.5 flex items-center gap-1.5 px-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      <span className={`size-1.5 rounded-full ${GROUP_TONES[group].dot}`} aria-hidden />
                       {group === "inbox"
                         ? "Inbox"
                         : group === "ai"
@@ -1213,12 +1282,12 @@ export function AutomationWorkspace() {
                             tabIndex={0}
                             data-library-item={item.id}
                             onKeyDown={(e) => onLibraryRowKeyDown(e, item)}
-                            className={`flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left ${
-                              item.available ? "cursor-pointer hover:bg-slate-50" : "cursor-not-allowed opacity-50"
+                            className={`group flex w-full items-center gap-2.5 rounded-lg border border-transparent px-1.5 py-1.5 text-left transition ${
+                              item.available ? "cursor-pointer hover:border-slate-200 hover:bg-slate-50 focus-visible:border-teal-300 focus-visible:outline-none" : "cursor-not-allowed opacity-50"
                             }`}
                             onClick={() => item.available && item.onAdd()}
                           >
-                            <span className="grid size-7 shrink-0 place-items-center rounded bg-slate-100 text-slate-600">
+                            <span className={`grid size-8 shrink-0 place-items-center rounded-lg ${GROUP_TONES[item.group ?? "inbox"].icon}`}>
                               <item.icon size={14} />
                             </span>
                             <div className="min-w-0 flex-1">
@@ -1231,7 +1300,7 @@ export function AutomationWorkspace() {
                               type="button"
                               size="sm"
                               variant="secondary"
-                              className="h-6 shrink-0 px-1.5 text-[10px]"
+                              className="h-6 shrink-0 px-2 text-[10px] opacity-70 transition group-hover:opacity-100"
                               disabled={!item.available}
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -1248,9 +1317,23 @@ export function AutomationWorkspace() {
                 );
               })}
             </ul>
-          </aside>
+          </aside>}
 
-          <div className="flex min-h-[min(360px,55vh)] min-w-0 flex-col overflow-hidden rounded-md border border-slate-200/90 bg-white lg:min-h-0">
+          <div className="relative flex min-h-[min(360px,55vh)] min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:min-h-0">
+            {(!libraryOpen || !inspectorOpen) && (
+              <div className="absolute left-2 top-2 z-30 flex gap-1">
+                {!libraryOpen && (
+                  <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-[11px] shadow-sm" onClick={() => setLibraryOpen(true)}>
+                    <PanelLeftOpen size={14} aria-hidden /> Steps
+                  </Button>
+                )}
+                {!inspectorOpen && (
+                  <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-[11px] shadow-sm" onClick={() => setInspectorOpen(true)}>
+                    <PanelRightOpen size={14} aria-hidden /> Settings
+                  </Button>
+                )}
+              </div>
+            )}
             <AutomationNodeCanvas
               draft={draft}
               canvasLayout={draft.canvasLayout}
@@ -1279,11 +1362,12 @@ export function AutomationWorkspace() {
                 branchEditor?.focus({ preventScroll: true });
               }}
             />
-            <section aria-label="No-match branch" className="border-t border-slate-200 bg-amber-50/70 p-3">
+            <div className="max-h-[45%] shrink-0 overflow-y-auto border-t border-slate-200">
+            <section aria-label="No-match branch" className="border-b border-slate-100 bg-white p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-xs font-semibold text-amber-950">If conditions do not match</h3>
-                  <p className="mt-0.5 text-[11px] text-amber-800">Run one private internal note on the no-match path.</p>
+                  <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-900"><span className="size-2 rounded-full bg-amber-500" aria-hidden />If conditions do not match</h3>
+                  <p className="mt-0.5 text-[11px] text-slate-500">Run one private internal note on the no-match path.</p>
                 </div>
                 {draft.elseNote ? (
                   <Button type="button" size="sm" variant="secondary" disabled={!draft.conditions.length} onClick={() => updateDraft({ elseNote: "" })}>
@@ -1308,11 +1392,11 @@ export function AutomationWorkspace() {
               )}
               {!draft.conditions.length && <p className="mt-2 text-[11px] text-amber-800">Add at least one condition to enable a no-match path.</p>}
             </section>
-            <section aria-label="Ordered conditional branches" className="border-t border-slate-200 bg-indigo-50/50 p-3">
+            <section aria-label="Ordered conditional branches" className="bg-white p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-xs font-semibold text-indigo-950">Additional condition branches</h3>
-                  <p className="mt-0.5 max-w-xl text-[11px] leading-4 text-indigo-800">Checked in order after the main conditions. The first matching branch runs; otherwise the no-match note is used.</p>
+                  <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-900"><span className="size-2 rounded-full bg-indigo-500" aria-hidden />Additional condition branches</h3>
+                  <p className="mt-0.5 max-w-xl text-[11px] leading-4 text-slate-500">Checked in order after the main conditions. The first matching branch runs; otherwise the no-match note is used.</p>
                 </div>
                 <Button
                   type="button"
@@ -1438,17 +1522,22 @@ export function AutomationWorkspace() {
               })}
               {(draft.branches ?? []).length >= 5 && <p className="mt-2 text-[11px] text-indigo-800">This workflow has reached the five-branch limit.</p>}
             </section>
+            </div>
           </div>
 
-          <aside
-            className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-slate-200/90 bg-white max-h-96 lg:max-h-none"
+          {inspectorOpen && <aside
+            className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm max-h-96 lg:max-h-none"
             aria-label="Inspector"
           >
-            <div className="flex gap-1 border-b border-slate-100 p-1.5">
+            <div className="m-2 flex items-center gap-1">
+            <Button variant="unstyled" type="button" aria-label="Hide settings panel" title="Hide settings panel" onClick={() => setInspectorOpen(false)} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+              <PanelRightClose size={15} aria-hidden />
+            </Button>
+            <div className="flex flex-1 gap-0.5 rounded-lg bg-slate-100 p-0.5">
               <Button variant="unstyled"
                 type="button"
                 className={`flex-1 rounded-md py-1.5 text-xs font-medium ${
-                  inspectorTab === "configure" ? "bg-slate-100 text-slate-900" : "text-slate-500 hover:bg-slate-50"
+                  inspectorTab === "configure" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
                 }`}
                 onClick={() => setInspectorTab("configure")}
               >
@@ -1457,15 +1546,16 @@ export function AutomationWorkspace() {
               <Button variant="unstyled"
                 type="button"
                 className={`flex-1 rounded-md py-1.5 text-xs font-medium ${
-                  inspectorTab === "test" ? "bg-slate-100 text-slate-900" : "text-slate-500 hover:bg-slate-50"
+                  inspectorTab === "test" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
                 }`}
                 onClick={() => setInspectorTab("test")}
               >
                 Test
               </Button>
             </div>
+            </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            <div data-inspector-scroll className="relative min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-1">
               {inspectorTab === "configure" && (
                 <InspectorConfigure
                   draft={draft}
@@ -1524,7 +1614,7 @@ export function AutomationWorkspace() {
                 />
               )}
             </div>
-          </aside>
+          </aside>}
         </div>
       </div>
     </div>
@@ -2652,6 +2742,12 @@ function InspectorTest({
           placeholder="Customer message text"
         />
       </label>
+      <details className="group rounded-lg border border-slate-200 bg-slate-50/60 [&_summary::-webkit-details-marker]:hidden">
+        <summary className="flex cursor-pointer select-none items-center justify-between px-3 py-2 text-xs font-semibold text-slate-700">
+          More sample context
+          <ChevronDown size={14} className="text-slate-400 transition-transform group-open:rotate-180" aria-hidden />
+        </summary>
+        <div className="space-y-4 border-t border-slate-200 p-3">
       <div className="space-y-1.5">
         <label className="block text-sm font-medium text-slate-700">
           Sample AI bot
@@ -2768,15 +2864,20 @@ function InspectorTest({
           <option value="no">No</option>
         </Select>
       </label>
+        </div>
+      </details>
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="button" variant="secondary" disabled={testDisabled || previewPending} onClick={onRunTest}>
+        <Button type="button" className="bg-teal-700 hover:bg-teal-800" disabled={testDisabled || previewPending} onClick={onRunTest}>
+          <FlaskConical size={14} aria-hidden />
           {previewPending ? "Running…" : "Run test"}
         </Button>
         {missingSample && <span className="text-xs text-amber-800">Enter a sample message to run the test.</span>}
       </div>
       {previewResult && (
         <div
-          className={`rounded-xl p-3 text-sm ${previewResult.matches ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-900"}`}
+          id="automation-test-result"
+          role="status"
+          className={`scroll-mt-2 rounded-xl p-3 text-sm ${previewResult.matches ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-900"}`}
         >
           <p className="font-semibold">
             {previewResult.matches ? "Workflow would match" : "Workflow would not match"}

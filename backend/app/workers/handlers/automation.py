@@ -5,7 +5,7 @@ import random
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +35,7 @@ from app.features.automations.shopify_automation_approval import (
 )
 from app.models import (
     AIAgent,
+    AIExecution,
     AutomationExecution,
     AutomationExecutionApproval,
     AutomationExecutionEffect,
@@ -795,6 +796,24 @@ async def _apply_actions(
             }
             current.ai_agent_id = target.id
             current.ai_agent_override = True
+            # Replies held for this workflow have not started; hand them to the new
+            # bot so the customer still gets an answer, from the right bot.
+            await db.execute(
+                update(AIExecution)
+                .where(
+                    AIExecution.organization_id == organization_id,
+                    AIExecution.conversation_id == conversation_id,
+                    AIExecution.kind == "widget_reply",
+                    AIExecution.status == "queued",
+                    AIExecution.attempt_count == 0,
+                )
+                .values(
+                    ai_agent_id=target.id,
+                    ai_agent_config_version=target.config_version,
+                    ai_agent_instructions_snapshot=(target.system_instructions or "").strip()[:8000],
+                    ai_agent_tools_snapshot=list(target.allowed_tools or []),
+                )
+            )
             db.add(TicketActivity(
                 organization_id=organization_id,
                 ticket_id=ticket.id,

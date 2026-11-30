@@ -4,14 +4,28 @@ All database access is tenant-scoped; claim uses skip-locked leases,
 and terminal transitions lock and verify the active execution state.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, exists, or_, select
 
 from app.db.session import SessionLocal, set_tenant_context
-from app.models import AIExecution
+from app.models import AIExecution, AutomationExecution
 from app.workers.domain.lease_policy import AI_EXECUTION_LEASE as LEASE_TIMEOUT
+
+# A widget reply waits this long at most for the conversation's own workflow runs,
+# so a "hand off to a human" or "route to another bot" rule wins the race against
+# the AI reply. After that the reply proceeds; a stuck workflow cannot block chat.
+AUTOMATION_HOLD = timedelta(seconds=15)
+PENDING_AUTOMATION_STATUSES = ("queued", "running")
+
+
+def _automation_pending_for_reply():
+    return exists().where(
+        AutomationExecution.organization_id == AIExecution.organization_id,
+        AutomationExecution.conversation_id == AIExecution.conversation_id,
+        AutomationExecution.status.in_(PENDING_AUTOMATION_STATUSES),
+    )
 
 
 async def claim_ai_execution(organization_id: UUID) -> UUID | None:
@@ -29,6 +43,11 @@ async def claim_ai_execution(organization_id: UUID) -> UUID | None:
                         AIExecution.status == "running",
                         AIExecution.updated_at <= now - LEASE_TIMEOUT,
                     ),
+                ),
+                or_(
+                    AIExecution.kind != "widget_reply",
+                    AIExecution.created_at <= now - AUTOMATION_HOLD,
+                    ~_automation_pending_for_reply(),
                 ),
             )
             .order_by(AIExecution.created_at, AIExecution.id)
