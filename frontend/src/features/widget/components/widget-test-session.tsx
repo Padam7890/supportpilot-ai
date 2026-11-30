@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { CircleAlert, FlaskConical, ShieldCheck } from "lucide-react";
 import type { WidgetTestSession as WidgetTestSessionData } from "@/features/integrations/api/widget-api";
+import { WidgetTestAutomationRuns } from "./widget-test-automation-runs";
 
 const TEST_SESSION_KEY = "supportpilot-widget-test-session";
 
@@ -55,13 +56,14 @@ export function WidgetTestSession() {
         <p className="flex items-center gap-2 text-sm font-semibold text-indigo-800"><FlaskConical size={17}/> SupportPilot test chat</p>
         <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-950">Exercise the real widget flow</h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-700">The storefront widget runtime is open as a synthetic visitor. Messages use your configured widget routing and create a clearly marked [TEST] Inbox ticket.</p>
-        <div className="mt-4 flex items-start gap-2 rounded-xl border border-indigo-200 bg-white/80 p-3 text-xs leading-5 text-slate-700"><ShieldCheck size={15} className="mt-0.5 shrink-0 text-indigo-700"/><span>Published workflow triggers and conditions run on this synthetic [TEST] ticket. The ticket, workflow execution, and activity records are saved for review; selected business actions are not applied to ticket/order/customer data. Cancellation checks use a synthetic verified order to exercise authorization and eligibility only. No approval request, email, customer contact, Shopify API call, or CommerceAction is created. The session token expires after 30 minutes.</span></div>
+        <div className="mt-4 flex items-start gap-2 rounded-xl border border-indigo-200 bg-white/80 p-3 text-xs leading-5 text-slate-700"><ShieldCheck size={15} className="mt-0.5 shrink-0 text-indigo-700"/><span>Published workflow triggers and conditions run on this synthetic [TEST] ticket. The ticket, workflow execution, and activity records are saved for review; selected business actions are not applied to ticket/order/customer data; see what each workflow would do under Workflow runs below. Cancellation checks use a synthetic verified order to exercise authorization and eligibility only. No approval request, email, customer contact, Shopify API call, or CommerceAction is created. The session token expires after 30 minutes.</span></div>
       </header>
       <section className="rounded-2xl border border-slate-200 bg-white p-5 text-sm leading-6 text-slate-600">
         <h2 className="font-semibold text-slate-900">Start chatting</h2>
         <p className="mt-1">The widget launcher opens automatically in the lower-right corner. If it is not visible, reload this page or start a new test session.</p>
         {session && <p className="mt-3 text-xs text-slate-500">Synthetic visitor reference: <code className="rounded bg-slate-100 px-1.5 py-0.5">{session.test_session_id.slice(0, 8)}</code></p>}
       </section>
+      {session && <WidgetTestAutomationRuns sessionId={session.test_session_id}/>}
     </>}
   </main>;
 }

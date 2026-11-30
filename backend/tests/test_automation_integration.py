@@ -651,3 +651,55 @@ async def test_unrelated_workflow_is_not_queued_and_does_not_delay_reply(client)
         )
     assert queued is None
     assert await claim_ai_execution(organization_id) is not None
+
+
+@pytest.mark.anyio
+async def test_test_chat_lists_its_simulated_workflow_runs_only(client):
+    # Test chats simulate workflow actions; the test page shows what would have run.
+    origin = "https://automation-test-runs.example"
+    auth, organization_id, public_id = await setup_widget(client, "automation-test-runs", origin)
+    headers = bearer(auth["access_token"])
+    created = await client.post(
+        "/api/v1/automations",
+        headers=headers,
+        json={
+            "name": "Note on refund",
+            "definition": {
+                "trigger": {"kind": "customer_message_received"},
+                "actions": [{"kind": "add_internal_note", "body": "refund asked"}],
+            },
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert (await client.post(f"/api/v1/automations/{created.json()['id']}/publish", headers=headers)).status_code == 200
+
+    session = await client.post(
+        "/api/v1/integrations/widget/test-session", headers={**headers, "Origin": origin},
+    )
+    assert session.status_code == 200, session.text
+    session_id = session.json()["test_session_id"]
+    sent = await client.post(
+        f"/api/v1/widget/{public_id}/messages",
+        headers={"Origin": origin, "Idempotency-Key": "automation-test-runs-0001",
+                 "X-Widget-Test-Token": session.json()["test_token"]},
+        json={"content": "refund please"},
+    )
+    assert sent.status_code == 201, sent.text
+    worker = AutomationExecutionHandler()
+    job = await worker.claim(organization_id)
+    assert job is not None
+    await worker.process(job)
+
+    runs = await client.get("/api/v1/automations/test-runs", headers=headers, params={"session_id": session_id})
+    assert runs.status_code == 200, runs.text
+    [run] = runs.json()
+    assert run["workflow_name"] == "Note on refund"
+    assert ("add_internal_note", "simulated") in {(step["action"], step["outcome"]) for step in run["result"]}
+
+    other = await client.get("/api/v1/automations/test-runs", headers=headers, params={"session_id": str(uuid4())})
+    assert other.json() == []
+    auth_b, _, _ = await setup_widget(client, "automation-test-runs-b", "https://other-test-runs.example")
+    foreign = await client.get(
+        "/api/v1/automations/test-runs", headers=bearer(auth_b["access_token"]), params={"session_id": session_id},
+    )
+    assert foreign.json() == []

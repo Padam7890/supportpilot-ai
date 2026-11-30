@@ -25,6 +25,7 @@ from app.features.automations.contracts import (
     AutomationPreviewOut,
     AutomationPreviewRequest,
     AutomationTemplateOut,
+    AutomationTestRunOut,
     WorkflowCanvasLayout,
     WorkflowCreate,
     WorkflowDefinition,
@@ -421,6 +422,54 @@ async def create_workflow_from_template(
     db.add(workflow)
     await db.flush()
     return workflow_output(workflow)
+
+
+TEST_RUN_LIMIT = 50
+
+
+@router.get("/test-runs", response_model=list[AutomationTestRunOut])
+async def list_test_session_runs(
+    session_id: str = Query(min_length=1, max_length=128),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> list[AutomationTestRunOut]:
+    """Workflow runs on [TEST] tickets created by one widget test-chat session."""
+    test_tickets = (
+        select(TicketActivity.ticket_id)
+        .join(
+            Ticket,
+            (Ticket.organization_id == TicketActivity.organization_id) & (Ticket.id == TicketActivity.ticket_id),
+        )
+        .where(
+            TicketActivity.organization_id == user.organization_id,
+            TicketActivity.activity_type == "created",
+            TicketActivity.details["test_session_id"].as_string() == session_id,
+            Ticket.source == "shopify_widget_test",
+        )
+    )
+    rows = await db.execute(
+        select(AutomationExecution, AutomationWorkflowVersion.version, AutomationWorkflow.name)
+        .join(
+            AutomationWorkflowVersion,
+            (AutomationWorkflowVersion.organization_id == AutomationExecution.organization_id)
+            & (AutomationWorkflowVersion.id == AutomationExecution.version_id),
+        )
+        .join(
+            AutomationWorkflow,
+            (AutomationWorkflow.organization_id == AutomationExecution.organization_id)
+            & (AutomationWorkflow.id == AutomationExecution.workflow_id),
+        )
+        .where(
+            AutomationExecution.organization_id == user.organization_id,
+            AutomationExecution.ticket_id.in_(test_tickets),
+        )
+        .order_by(AutomationExecution.created_at.desc(), AutomationExecution.id)
+        .limit(TEST_RUN_LIMIT)
+    )
+    return [
+        AutomationTestRunOut(**execution_output(execution, version).model_dump(), workflow_name=name)
+        for execution, version, name in rows.all()
+    ]
 
 
 @router.get("/metrics", response_model=AutomationMetricsOut)

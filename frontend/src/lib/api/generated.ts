@@ -820,6 +820,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/automations/test-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Test Session Runs
+         * @description Workflow runs on [TEST] tickets created by one widget test-chat session.
+         */
+        get: operations["list_test_session_runs_api_v1_automations_test_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/automations/workflows/from-template": {
         parameters: {
             query?: never;
@@ -1825,6 +1845,26 @@ export interface paths {
          * @description Preview which of the selected active bots would receive a widget message.
          */
         post: operations["preview_widget_routing_api_v1_integrations_widget_routing_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/widget/test-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Test Session
+         * @description Create ephemeral test authorization without changing storefront settings.
+         */
+        post: operations["create_test_session_api_v1_integrations_widget_test_session_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3179,6 +3219,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/widget/conversations/{conversation_id}/test-cancellation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Simulate Widget Test Cancellation
+         * @description Exercise cancellation authorization against an ephemeral synthetic order.
+         */
+        post: operations["simulate_widget_test_cancellation_api_v1_widget_conversations__conversation_id__test_cancellation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/widget/{public_id}/config": {
         parameters: {
             query?: never;
@@ -4176,6 +4236,57 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** AutomationTestRunOut */
+        AutomationTestRunOut: {
+            /** Attempt Count */
+            attempt_count: number;
+            /** Completed At */
+            completed_at: string | null;
+            /**
+             * Conversation Id
+             * Format: uuid
+             */
+            conversation_id: string;
+            /** Correlation Id */
+            correlation_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error Code */
+            error_code: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Result */
+            result: components["schemas"]["ExecutionActionOut"][];
+            /**
+             * Retry Available
+             * @default false
+             */
+            retry_available: boolean;
+            /** Started At */
+            started_at: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Ticket Id
+             * Format: uuid
+             */
+            ticket_id: string;
+            /** Version */
+            version: number;
+            /**
+             * Workflow Id
+             * Format: uuid
+             */
+            workflow_id: string;
+            /** Workflow Name */
+            workflow_name: string;
+        };
         /** CanvasPosition */
         CanvasPosition: {
             /** X */
@@ -5119,7 +5230,7 @@ export interface components {
              * Outcome
              * @enum {string}
              */
-            outcome: "applied" | "skipped" | "waiting_approval" | "approved" | "rejected" | "expired";
+            outcome: "applied" | "skipped" | "simulated" | "waiting_approval" | "approved" | "rejected" | "expired";
         };
         /** FAQReviewOut */
         FAQReviewOut: {
@@ -13464,6 +13575,37 @@ export interface operations {
             };
         };
     };
+    list_test_session_runs_api_v1_automations_test_runs_get: {
+        parameters: {
+            query: {
+                session_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationTestRunOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_workflow_from_template_api_v1_automations_workflows_from_template_post: {
         parameters: {
             query?: never;
@@ -18097,6 +18239,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_test_session_api_v1_integrations_widget_test_session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -26188,6 +26352,43 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    simulate_widget_test_cancellation_api_v1_widget_conversations__conversation_id__test_cancellation_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WidgetCancellationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WidgetOrderVerificationOut"];
                 };
             };
             /** @description Validation Error */

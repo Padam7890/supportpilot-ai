@@ -74,3 +74,7 @@ export const listAutomationVersions = (id: string) =>
   api<AutomationWorkflowVersion[]>(`/automations/${encodeURIComponent(id)}/versions`);
 export const restoreAutomationVersion = (id: string, version: number) =>
   api<AutomationWorkflowRestore>(`/automations/${encodeURIComponent(id)}/versions/${version}/restore`, { method: "POST" });
+
+export type AutomationTestRun = components["schemas"]["AutomationTestRunOut"];
+export const listAutomationTestRuns = (sessionId: string) =>
+  api<AutomationTestRun[]>(`/automations/test-runs?session_id=${encodeURIComponent(sessionId)}`);

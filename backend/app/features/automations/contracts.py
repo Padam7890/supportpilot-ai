@@ -485,7 +485,7 @@ class WorkflowRestoreOut(StrictModel):
 class ExecutionActionOut(StrictModel):
     action_index: int | None = Field(default=None, ge=0)
     action: str
-    outcome: Literal["applied", "skipped", "waiting_approval", "approved", "rejected", "expired"]
+    outcome: Literal["applied", "skipped", "simulated", "waiting_approval", "approved", "rejected", "expired"]
     detail: str
 
 
@@ -504,6 +504,10 @@ class AutomationExecutionOut(StrictModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+
+
+class AutomationTestRunOut(AutomationExecutionOut):
+    workflow_name: str
 
 
 class AutomationApprovalQueueItem(StrictModel):
