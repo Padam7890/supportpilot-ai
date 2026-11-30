@@ -53,3 +53,16 @@ async def client():
             await close()
         if redis_client is not None:
             del app.state.redis
+
+
+@pytest.fixture(autouse=True)
+def reset_ai_latency_caches():
+    """Process-local AI caches must not leak results between tests."""
+    from app.features.ai.application.answer_cache import clear_answer_cache
+    from app.features.ai.application.query_embedding_cache import clear_query_embedding_cache
+
+    clear_answer_cache()
+    clear_query_embedding_cache()
+    yield
+    clear_answer_cache()
+    clear_query_embedding_cache()

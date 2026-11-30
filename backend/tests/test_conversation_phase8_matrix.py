@@ -94,3 +94,39 @@ def test_verified_mutations_still_need_review(action: str) -> None:
         verification_conversation_matches=True,
     )
     assert decision.decision == "request_human_review"
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "who is prime minsiter of nepal?",  # live failure, typo included
+        "who is the president of USA",
+        "नेपालको प्रधानमन्त्री को हो?",
+        "what is the latest news",
+        "who won the world cup",
+        "what is the weather today",
+        "what is the capital of France",
+    ],
+)
+def test_world_knowledge_questions_are_declined_without_a_model(question: str) -> None:
+    # The model answered from stale training data ("K. P. Sharma Oli is the current
+    # Prime Minister"); a store assistant declines instead of stating outside facts.
+    result = plan_widget_turn(question, [])
+    assert result.route == "direct"
+    assert result.intent == "off_topic"
+    assert "only help with questions about this store" in (result.draft or "")
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "what are you doing?",
+        "who are you",
+        "Do you deliver to Pokhara?",
+        "news about my order",
+        "is this item good for cold weather",
+        "What is the warranty on the USB-C charger?",
+    ],
+)
+def test_store_questions_and_small_talk_are_not_off_topic(question: str) -> None:
+    assert plan_widget_turn(question, []).intent != "off_topic"

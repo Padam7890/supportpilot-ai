@@ -31,15 +31,33 @@
       *,*::before,*::after{box-sizing:border-box}
       button,input,textarea{font:inherit}
       button{cursor:pointer}
-      .shell{display:flex;flex-direction:column;align-items:flex-end;gap:12px}
-      .launcher{display:flex;align-items:center;gap:10px;border:0;border-radius:999px;background:linear-gradient(135deg,#2355e9,#483de0);color:#fff;padding:13px 17px 13px 13px;box-shadow:0 12px 34px #1d3b8c52;font-weight:700;transition:transform .18s,box-shadow .18s}
-      .launcher[hidden]{display:none}
-      .launcher:hover{transform:translateY(-2px);box-shadow:0 16px 40px #1d3b8c60}
+      .shell{position:relative;display:flex;flex-direction:column;align-items:flex-end;color:#17233b;font:14px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+      .launcher{position:relative;display:flex;align-items:center;height:58px;border:0;border-radius:999px;background:linear-gradient(135deg,#2355e9,#483de0);color:#fff;padding:0 20px 0 13px;box-shadow:0 12px 34px #1d3b8c52;font-weight:700;font-size:14px;transition:transform .25s cubic-bezier(.2,.9,.3,1.3),box-shadow .2s,padding .3s ease;animation:launch-in .55s cubic-bezier(.2,.9,.3,1.25) both}
+      .launcher::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:0 0 0 0 #3d5bf0;animation:pulse 2.2s ease-out .6s 2;pointer-events:none}
+      .launcher:hover{transform:translateY(-3px) scale(1.03);box-shadow:0 18px 44px #1d3b8c66}
+      .launcher:active{transform:scale(.96)}
+      .launcher-label{display:inline-block;max-width:140px;margin-left:10px;overflow:hidden;white-space:nowrap;transition:max-width .3s ease,opacity .2s ease,margin .3s ease}
+      .launcher.is-open{padding:0 13px}
+      .launcher.is-open .launcher-label{max-width:0;margin-left:0;opacity:0}
+      .launcher-icon svg{position:absolute;transition:transform .35s cubic-bezier(.2,.9,.3,1.3),opacity .2s}
+      .launcher .icon-close{opacity:0;transform:rotate(-90deg) scale(.5)}
+      .launcher.is-open .icon-chat{opacity:0;transform:rotate(90deg) scale(.5)}
+      .launcher.is-open .icon-close{opacity:1;transform:none}
+      .teaser{position:absolute;right:0;bottom:72px;display:flex;align-items:flex-start;gap:8px;width:max-content;max-width:260px;border:1px solid #dfe5f1;border-radius:16px 16px 4px 16px;background:#fff;padding:12px 12px 12px 14px;color:#17233b;box-shadow:0 14px 38px #15264a2e;text-align:left;opacity:0;transform:translateY(10px) scale(.9);transform-origin:bottom right;pointer-events:none;transition:opacity .25s ease,transform .35s cubic-bezier(.2,.9,.3,1.3)}
+      .teaser.show{opacity:1;transform:none;pointer-events:auto}
+      .teaser-body{cursor:pointer;border:0;background:none;padding:0;text-align:left;color:inherit}
+      .teaser-title{display:block;font-weight:700;font-size:13px}
+      .teaser-text{display:block;margin-top:2px;color:#64728b;font-size:12px}
+      .teaser-close{flex:none;width:22px;height:22px;border:0;border-radius:50%;background:#f1f4fa;color:#64728b;font-size:14px;line-height:1}
+      @keyframes launch-in{from{opacity:0;transform:translateY(24px) scale(.6)}to{opacity:1;transform:none}}
+      @keyframes pulse{0%{box-shadow:0 0 0 0 #3d5bf088}100%{box-shadow:0 0 0 18px #3d5bf000}}
       .launcher:focus-visible,.close:focus-visible,.quick:focus-visible,.send:focus-visible,.card-button:focus-visible{outline:3px solid #f6c945;outline-offset:3px}
-      .launcher-icon{display:grid;place-items:center;width:31px;height:31px;border-radius:50%;background:#ffffff26}
-      .panel{display:none;flex-direction:column;width:min(390px,calc(100vw - 28px));height:min(640px,calc(100dvh - 96px));min-height:390px;overflow:hidden;border:1px solid #dfe5f1;border-radius:24px;background:#f8faff;box-shadow:0 24px 74px #15264a38;transform-origin:bottom right;animation:pop .2s ease-out}
-      .panel.open{display:flex}
-      @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}
+      .launcher-icon{position:relative;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#ffffff26}
+      .panel{display:none;flex-direction:column;width:min(390px,calc(100vw - 28px));height:min(640px,calc(100dvh - 124px));min-height:390px;overflow:hidden;border:1px solid #dfe5f1;border-radius:24px;background:#f8faff;box-shadow:0 24px 74px #15264a38;transform-origin:bottom right}
+      .panel{position:absolute;right:0;bottom:72px;display:flex;opacity:0;visibility:hidden;pointer-events:none;transform:translateY(18px) scale(.88);transition:opacity .2s ease,transform .3s cubic-bezier(.2,.9,.3,1.12),visibility 0s linear .3s}
+      .panel.open{opacity:1;visibility:visible;pointer-events:auto;transform:none;transition:opacity .22s ease,transform .38s cubic-bezier(.2,.9,.3,1.12),visibility 0s}
+      .panel.open .head,.panel.open .thread,.panel.open .form{animation:rise .35s ease-out both}
+      .panel.open .thread{animation-delay:.06s}.panel.open .form{animation-delay:.12s}
       @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
       .head{display:flex;align-items:center;gap:11px;padding:15px 16px;background:linear-gradient(120deg,#234fdf,#483ddf);color:#fff}
       .brand-mark{display:grid;place-items:center;flex:0 0 38px;width:38px;height:38px;border:1px solid #ffffff47;border-radius:13px;background:#ffffff20;font-size:17px;font-weight:800}
@@ -100,8 +118,8 @@
       .card-status{min-height:12px;margin-top:7px;color:#64728b;font-size:10px}
       @media(max-width:600px){
         :host{right:10px!important;bottom:10px!important}
-        .panel{position:fixed;right:0;bottom:0;width:100vw;height:100dvh;max-height:100dvh;min-height:0;border-radius:20px 20px 0 0;border-bottom:0}
-        .shell{gap:0}.launcher{position:fixed;right:12px;bottom:12px}
+        .panel{position:fixed;right:0;bottom:0;width:100vw;height:100dvh;max-height:100dvh;min-height:0;border-radius:20px 20px 0 0;border-bottom:0;transform:translateY(40px)}
+        .launcher{position:fixed;right:12px;bottom:12px}.launcher.is-open{display:none}.teaser{position:fixed;right:12px;bottom:82px}
         .thread{padding:18px 14px 14px}.head{padding-top:max(15px,env(safe-area-inset-top))}
         .form{padding-bottom:max(10px,env(safe-area-inset-bottom))}
       }
@@ -122,14 +140,22 @@
         <div class="foot"><span>Powered by SupportPilot AI</span><span>Replies may be reviewed by the store team</span></div>
       </section>
       <button class="launcher" type="button" aria-expanded="false" aria-controls="supportpilot-chat-panel">
-        <span class="launcher-icon" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-5.5A7.5 7.5 0 1 1 20 11.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 11.5h.01M12.5 11.5h.01M17 11.5h.01" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></span>
-        <span>Chat with us</span>
+        <span class="launcher-icon" aria-hidden="true"><svg class="icon-chat" width="19" height="19" viewBox="0 0 24 24" fill="none"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-5.5A7.5 7.5 0 1 1 20 11.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 11.5h.01M12.5 11.5h.01M17 11.5h.01" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><svg class="icon-close" width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></span>
+        <span class="launcher-label">Chat with us</span>
       </button>
+      <div class="teaser" role="status">
+        <button class="teaser-body" type="button"><span class="teaser-title">Hi there 👋 Need a hand?</span><span class="teaser-text">Ask about products, orders or returns.</span></button>
+        <button class="teaser-close" type="button" aria-label="Dismiss chat prompt">×</button>
+      </div>
     </div>`;
   (document.body || document.documentElement).appendChild(host);
 
   const panel = shadow.querySelector(".panel");
   const launcher = shadow.querySelector(".launcher");
+  const teaser = shadow.querySelector(".teaser");
+  const teaserKey = `supportpilot-widget-teaser:${publicId}`;
+  const TEASER_DELAY_MS = 4000;
+  let teaserTimer = 0;
   const thread = shadow.querySelector(".thread");
   const form = shadow.querySelector(".form");
   const compose = shadow.querySelector(".compose");
@@ -1063,8 +1089,7 @@
       readSession();
       panel.classList.add("open");
       panel.setAttribute("aria-hidden", "false");
-      launcher.setAttribute("aria-expanded", "true");
-      launcher.hidden = true;
+      setLauncherOpen(true);
       if (session) {
         await loadHistory();
         if (waitingForAssistant) void startReplyStream();
@@ -1077,7 +1102,7 @@
     } catch (error) {
       panel.classList.add("open");
       panel.setAttribute("aria-hidden", "false");
-      launcher.hidden = true;
+      setLauncherOpen(true);
       setStatus(error.message || "Chat is unavailable.", true);
     }
   }
@@ -1087,9 +1112,23 @@
     stopReplyStream();
     panel.classList.remove("open");
     panel.setAttribute("aria-hidden", "true");
-    launcher.hidden = false;
-    launcher.setAttribute("aria-expanded", "false");
+    setLauncherOpen(false);
     launcher.focus();
+  }
+
+  function setLauncherOpen(open) {
+    launcher.classList.toggle("is-open", open);
+    launcher.setAttribute("aria-expanded", String(open));
+    launcher.setAttribute("aria-label", open ? "Close support chat" : "Open support chat");
+    if (open) hideTeaser(true);
+  }
+
+  function hideTeaser(remember) {
+    window.clearTimeout(teaserTimer);
+    teaser.classList.remove("show");
+    if (remember) {
+      try { sessionStorage.setItem(teaserKey, "1"); } catch { /* storage blocked: teaser may show again */ }
+    }
   }
 
   function makeFirstAttempt(body) {
@@ -1196,7 +1235,16 @@
     else scheduleHistoryPoll(true);
   };
   document.addEventListener("visibilitychange", onVisibilityChange);
-  launcher.addEventListener("click", openChat);
+  launcher.addEventListener("click", () => (panel.classList.contains("open") ? closeChat() : openChat()));
+  teaser.querySelector(".teaser-body").addEventListener("click", openChat);
+  teaser.querySelector(".teaser-close").addEventListener("click", () => hideTeaser(true));
+  let teaserSeen = false;
+  try { teaserSeen = sessionStorage.getItem(teaserKey) === "1"; } catch { teaserSeen = true; }
+  if (!teaserSeen && !isTestSession) {
+    teaserTimer = window.setTimeout(() => {
+      if (!panel.classList.contains("open")) teaser.classList.add("show");
+    }, TEASER_DELAY_MS);
+  }
   shadow.querySelector(".close").addEventListener("click", closeChat);
   shadow.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && panel.classList.contains("open")) closeChat();

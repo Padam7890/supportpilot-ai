@@ -8,6 +8,30 @@ from app.features.ai.application.intent_routing.schemas import DeterministicRout
 from app.features.ai.application.retrieval import is_contextual_follow_up
 from app.services import widget_ai
 
+# Pure social openers/closers. Confirmations such as "ok" or "yes" are excluded on
+# purpose: they can answer a pending question and still need interpretation.
+SMALL_TALK = re.compile(
+    r"(?:hi+|hello+|hey+|heya|hiya|good\s+(?:morning|afternoon|evening)|"
+    r"thanks?(?:\s+you)?(?:\s+(?:so\s+much|a\s+lot))?|thx|ty|bye|goodbye|"
+    r"namaste|namaskar)(?:\s+(?:there|team|all))?[\s!.,~:)(\U0001F300-\U0001FAFF]*",
+    re.IGNORECASE,
+)
+QUESTION_OPENER = re.compile(
+    r"(?:what|how|when|where|which|why|who|do|does|did|is|are|can|could|will|would|should|"
+    r"have|has)\b",
+    re.IGNORECASE,
+)
+
+
+def is_small_talk(message: str) -> bool:
+    return bool(SMALL_TALK.fullmatch(message.strip()))
+
+
+def looks_like_information_request(message: str) -> bool:
+    """A standalone question by surface form; used only when no model interpreted it."""
+    text = message.strip()
+    return text.endswith(("?", "？")) or bool(QUESTION_OPENER.match(text))
+
 
 def assess_deterministic_route(
     message: str,
@@ -54,6 +78,9 @@ def assess_deterministic_route(
 
     if widget_ai.CLARIFICATION_REQUEST.fullmatch(message.strip()):
         hits.append((Intent.CLARIFICATION, 0.92, "clarification_request"))
+
+    if not hits and is_small_talk(normalized):
+        hits.append((Intent.GREETING, 0.95, "small_talk"))
 
     if not hits:
         hits.append((Intent.KNOWLEDGE, 0.55, "default_knowledge"))

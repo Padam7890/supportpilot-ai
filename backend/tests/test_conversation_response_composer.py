@@ -16,8 +16,18 @@ def test_composer_marks_missing_store_evidence() -> None:
         AgentInput(message="Do you have Samsung phones?", channel="widget"),
         ResponseEvidence(),
     )
-    assert "no verified store facts" in messages[-1]["content"]
+    assert "(none for this message)" in messages[-1]["content"]
     assert "Never claim a store product" in messages[0]["content"]
+
+
+def test_composer_keeps_internal_mechanics_out_of_small_talk() -> None:
+    # Regression: "what are you doing?" was answered with "I can't verify any
+    # store-specific details because there are no verified store facts in the evidence".
+    messages = build_answer_messages(AgentInput(message="what are you doing?", channel="widget"), ResponseEvidence())
+    system, prompt = messages[0]["content"], messages[-1]["content"]
+    assert "add no verification disclaimer" in system
+    assert "Never mention evidence, sources" in system
+    assert "verified store facts" not in prompt
 
 
 @pytest.mark.asyncio

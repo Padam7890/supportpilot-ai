@@ -11,6 +11,12 @@ from sqlalchemy import select
 
 from app.core.observability import current_correlation_id
 from app.db.session import SessionLocal, set_tenant_context
+from app.features.ai.application.answer_cache import (
+    answer_cache_key,
+    get_cached_answer,
+    is_cacheable_turn,
+    remember_answer,
+)
 from app.features.ai.application.catalog_conversation import (
     answer_catalog_follow_up,
     remember_catalog,
@@ -57,6 +63,7 @@ from app.features.ai.application.playground_execution import complete_playground
 from app.features.ai.application.playground_routing import route_playground_conversation
 from app.features.ai.application.policy_evaluation import answer_delivery_date
 from app.features.ai.application.policy_follow_up import PolicyConversation
+from app.features.ai.application.retrieval_search import prefetch_retrieval_embeddings
 from app.features.ai.application.stream_context_policy import (
     can_stream_transcript as _can_stream_transcript,
 )
@@ -282,6 +289,8 @@ async def _process_ai_execution(organization_id: UUID, execution_id: UUID) -> No
         if execution.kind == "widget_reply":
             if await widget_reply_is_stale(organization_id, execution_id):
                 return
+            # Embed the question while routing runs; retrieval reuses the vector.
+            prefetch_retrieval_embeddings(execution.question)
             delivery_status = "draft_ready" if execution.delivery_mode == "draft_only" else "sent"
         if execution.kind in {"widget_reply", "playground"}:
             policy_follow_up, contextual_routing = await resolve_contextual_policy_turn(
@@ -727,19 +736,42 @@ async def _process_ai_execution(organization_id: UUID, execution_id: UUID) -> No
                 if error := provider_configuration_error():
                     raise error
             failure_stage = "provider_generation"
-            guarded = await generate_guarded_draft(
-                execution_id=str(execution_id),
-                execution_kind=execution.kind,
-                question=question,
-                instructions=execution.instructions,
-                transcript=transcript,
-                context=context,
-                integration_context=integration_context,
-                citations=citations,
-                outcomes=outcomes,
-                requires_evidence=requires_store_evidence,
-                correlation_id=correlation_id,
+            answer_key = (
+                answer_cache_key(
+                    organization_id=organization_id,
+                    ai_agent_id=execution.ai_agent_id,
+                    instructions=execution.instructions,
+                    question=question,
+                    context=context,
+                )
+                if requires_store_evidence and is_cacheable_turn(
+                    execution_kind=execution.kind, transcript=transcript,
+                    integration_context=integration_context,
+                )
+                else None
             )
+            cached = get_cached_answer(answer_key, outcomes) if answer_key else None
+            if cached is not None:
+                guarded = cached
+                _log_ai_execution_event(
+                    "ai_answer_cache_hit", execution_id=str(execution_id), correlation_id=correlation_id,
+                )
+            else:
+                guarded = await generate_guarded_draft(
+                    execution_id=str(execution_id),
+                    execution_kind=execution.kind,
+                    question=question,
+                    instructions=execution.instructions,
+                    transcript=transcript,
+                    context=context,
+                    integration_context=integration_context,
+                    citations=citations,
+                    outcomes=outcomes,
+                    requires_evidence=requires_store_evidence,
+                    correlation_id=correlation_id,
+                )
+                if answer_key:
+                    remember_answer(answer_key, guarded)
         measured_usage = reported_execution_usage()
         if measured_usage:
             guarded = replace(guarded, usage=measured_usage)

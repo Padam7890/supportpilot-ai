@@ -26,7 +26,10 @@ from app.features.ai.application.follow_up import (
     resolve_follow_up,
     resolve_order_support,
 )
-from app.features.ai.application.intent_routing.deterministic import assess_deterministic_route
+from app.features.ai.application.intent_routing.deterministic import (
+    assess_deterministic_route,
+    looks_like_information_request,
+)
 from app.features.ai.application.intent_routing.llm_router import invoke_llm_intent_router
 from app.features.ai.application.intent_routing.metrics import (
     IntentRouterMetrics,
@@ -59,6 +62,8 @@ class CustomerRoutingResolution:
     multi_intent: bool = False
     metrics: IntentRouterMetrics = field(default_factory=IntentRouterMetrics)
     understanding: dict[str, object] = field(default_factory=dict)
+    # Set when the model was skipped for a clear route; the model's own act wins otherwise.
+    deterministic_message_act: str | None = None
 
     @property
     def requires_evidence(self) -> bool:
@@ -98,7 +103,9 @@ class CustomerRoutingResolution:
             "status": "completed" if not self.failure_code else "degraded",
             "mode": self.mode,
             "primary_intent": det.intent.value,
-            "customer_message_act": self.llm.customer_message_act if self.llm else "unclear",
+            "customer_message_act": (
+                self.llm.customer_message_act if self.llm else self.deterministic_message_act or "unclear"
+            ),
             "deterministic_confidence": det.confidence,
             "candidate_intents": [intent.value for intent in det.candidate_intents],
             "requires_context": det.requires_context,
@@ -182,6 +189,18 @@ async def resolve_customer_routing(
         ),
     )
     llm_invoked = False
+    fast_act = (
+        _clear_route_message_act(message, transcript, assessment, understanding)
+        if for_generation and not interpret_follow_up and not interpret_commerce
+        else None
+    )
+    if fast_act is not None:
+        resolution.deterministic_message_act = fast_act
+    if invoke and fast_act is not None:
+        # Latency: the route is already unambiguous, so the model call (~2-3s)
+        # could not change what happens next. Evidence rules are unchanged.
+        invoke = False
+        resolution.mode = "deterministic_fast_path"
 
     if invoke:
         llm_invoked = True
@@ -239,6 +258,51 @@ async def resolve_customer_routing(
     record_aggregate(llm_invoked=llm_invoked)
     log_intent_router_event(metrics, mode=resolution.mode, reason_code=assessment.reason_code)
     return resolution
+
+
+MIN_SELF_CONTAINED_WORDS = 5
+FAST_PATH_REASONS = frozenset({"small_talk", "policy_question", "product_question", "default_knowledge"})
+
+
+def _clear_route_message_act(
+    message: str,
+    transcript: list[dict[str, str]],
+    assessment: DeterministicRouteAssessment,
+    understanding: object,
+) -> str | None:
+    """Return the message act when routing needs no model, else None.
+
+    Only low-risk, single-intent turns qualify: greetings, and standalone questions.
+    Mid-conversation, any contextual signal keeps the model; on a first turn there is
+    no earlier context, so a full question (not a fragment like "how long?") is clear.
+    Corrections, negations, competing intents and actions always keep the model.
+    """
+    if (
+        assessment.reason_code not in FAST_PATH_REASONS
+        or assessment.competing
+        or assessment.requires_tools
+        or assessment.risk_level != "low"
+        or getattr(understanding, "correction", False)
+        or getattr(understanding, "negated_action", False)
+        # The turn planner turns this flag into a clarification unless a model
+        # interpretation clears it, so these turns must keep the model.
+        or getattr(understanding, "needs_clarification", False)
+    ):
+        return None
+    first_turn = sum(1 for turn in transcript if turn.get("sender") == "customer") <= 1 and all(
+        turn.get("sender") == "customer" for turn in transcript
+    )
+    contextual = assessment.requires_context or getattr(understanding, "contextual_follow_up", False)
+    if assessment.reason_code == "small_talk":
+        return None if contextual and not first_turn else "statement"
+    if not looks_like_information_request(message):
+        return None
+    if first_turn:
+        return "information_request" if len(message.split()) >= MIN_SELF_CONTAINED_WORDS else None
+    if contextual or assessment.reason_code == "default_knowledge":
+        # A keyword-free or referential question mid-conversation may lean on earlier turns.
+        return None
+    return "information_request"
 
 
 def apply_routing_to_widget_plan(

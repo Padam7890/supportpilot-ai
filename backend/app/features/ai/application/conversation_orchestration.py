@@ -11,6 +11,7 @@ from app.features.ai.application.conversation_understanding import understand_co
 from app.features.ai.application.follow_up import resolve_order_support
 from app.features.ai.application.policy_follow_up import FollowUpInterpretation
 from app.features.ai.application.retrieval import is_contextual_follow_up
+from app.features.ai.domain.off_topic_policy import OFF_TOPIC_REPLY, is_off_topic_request
 from app.services import widget_ai
 
 Route = Literal[
@@ -50,6 +51,16 @@ def _negated_action_plan() -> CustomerTurnPlan:
     )
 
 
+def _off_topic_plan() -> CustomerTurnPlan:
+    return CustomerTurnPlan(
+        route="direct",
+        draft=OFF_TOPIC_REPLY,
+        safe_summary="An off-topic or general-knowledge question was politely declined without a model call.",
+        intent="off_topic",
+        tool_name="conversation_off_topic",
+    )
+
+
 def plan_playground_turn(
     question: str, transcript: list[dict[str, str]] | None = None,
     *, interpretation: FollowUpInterpretation | None = None,
@@ -59,6 +70,8 @@ def plan_playground_turn(
     )
     if understanding.negated_action:
         return _negated_action_plan()
+    if is_off_topic_request(question):
+        return _off_topic_plan()
     if (
         interpretation is not None
         and interpretation.confidence >= 0.8
@@ -105,6 +118,8 @@ def plan_widget_turn(
     )
     if understanding.negated_action:
         return _negated_action_plan()
+    if is_off_topic_request(message):
+        return _off_topic_plan()
     if is_catalog_discovery_request(message):
         return CustomerTurnPlan(route="inventory", intent="catalog_list", tool_name="catalog_discovery")
     if understanding.needs_clarification:

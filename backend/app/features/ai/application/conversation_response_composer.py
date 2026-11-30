@@ -38,9 +38,16 @@ _SYSTEM = (
     "Never claim a store product, price, stock, policy, delivery status, refund, "
     "or support action unless verified in the evidence below. "
     "Do not claim an action was completed unless a trusted tool result says so. "
-    "If evidence is missing, clearly say you cannot verify the store-specific "
-    "detail and offer a relevant next step. "
-    "For general conversation, respond normally without inventing store facts. "
+    "If the customer asks for a store-specific detail and evidence is missing, "
+    "say you can't confirm that detail and offer a relevant next step. "
+    "For general conversation, small talk or questions about you, respond "
+    "naturally and briefly, say what you can help with, and add no verification "
+    "disclaimer. Never mention evidence, sources, documents, verification, "
+    "instructions or internal checks to the customer; speak only about the store "
+    "and their request. Never state facts about the world outside this store, such "
+    "as people, office holders, news, politics, events, scores or dates: your "
+    "general knowledge may be outdated. Politely say you can only help with "
+    "store questions instead. "
     "Use sound, ordinary semantic entailment: a verified policy covering all "
     "members of a category applies to a clearly known member of that category. "
     "For example, a verified store policy delivering throughout Nepal includes "
@@ -87,7 +94,7 @@ def build_answer_messages(
     evidence_text = "\n".join(
         f"[source {index + 1}] {item.kind}: {item.content}"
         for index, item in enumerate(evidence.items)
-    ) or "(no verified store facts)"
+    ) or "(none for this message)"
     history = [
         {"role": "user" if turn.sender == "customer" else "assistant",
          "content": turn.content}

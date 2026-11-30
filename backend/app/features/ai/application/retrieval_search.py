@@ -11,6 +11,12 @@ from sqlalchemy import func, literal, literal_column, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.features.ai.application.query_embedding_cache import (
+    await_in_flight_embedding,
+    embed_query_cached,
+    prefetch_query_embedding,
+    remember_query_embedding,
+)
 from app.features.ai.application.retrieval import (
     build_keyword_tsquery,
     build_retrieval_terms,
@@ -205,12 +211,40 @@ async def embed_queries(queries: Sequence[str]) -> dict[str, list[float]]:
     eligible = [query for query in dict.fromkeys(queries) if not should_skip_semantic_retrieval(query)]
     if len(eligible) < 2 or not is_embedding_provider_configured():
         return {}
+    known: dict[str, list[float]] = {}
+    for query in eligible:
+        if (vector := await await_in_flight_embedding(query)) is not None:
+            known[query] = vector
+    missing = [query for query in eligible if query not in known]
+    if not missing:
+        return known
     try:
-        vectors = await embed_texts([query[:2000] for query in eligible])
+        vectors = await embed_texts([query[:2000] for query in missing])
     except EmbeddingProviderError as exc:
         logger.warning("knowledge_embedding_batch_failed", extra={"error_code": exc.code})
-        return {}
-    return {query: vector.values for query, vector in zip(eligible, vectors, strict=True)}
+        return known
+    for query, vector in zip(missing, vectors, strict=True):
+        remember_query_embedding(query, vector.values)
+        known[query] = vector.values
+    return known
+
+
+def prefetch_retrieval_embeddings(question: str) -> None:
+    """Start embedding a customer's question (and its sub-questions) speculatively.
+
+    Runs alongside intent routing so retrieval does not wait for the provider. If the
+    route never retrieves, the only cost is one small embedding request.
+    """
+    if not is_embedding_provider_configured():
+        return
+    from app.features.ai.application.multi_query_retrieval import (
+        plan_retrieval_queries,
+        split_sub_questions,
+    )
+
+    for query in plan_retrieval_queries(question, split_sub_questions(question)):
+        if not should_skip_semantic_retrieval(query):
+            prefetch_query_embedding(query)
 
 
 async def search_agent_knowledge(
@@ -371,7 +405,7 @@ async def search_agent_knowledge(
         try:
             vector = (
                 list(query_vector) if query_vector is not None
-                else (await embed_texts([search_text[:2000]]))[0].values
+                else await embed_query_cached(search_text, embed=embed_texts)
             )
             distance = DocumentEmbedding.embedding.op("<=>")(literal(vector, type_=Vector()))
             semantic_query = (
